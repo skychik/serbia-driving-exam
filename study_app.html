@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="ru" data-theme="light" data-script="cyr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Возачки испит · теория eUprava</title>
+<meta name="description" content="Подготовка к теоретическому экзамену на права в Сербии: 14 областей, 1 702 вопроса eUprava, термины, словарь и шпаргалки.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%231c1915'/%3E%3Ctext x='16' y='23' text-anchor='middle' font-family='Georgia,serif' font-size='20' font-weight='700' fill='%23f4efe6'%3E%D0%92%3C/text%3E%3C/svg%3E">
+<script>
+  /* Apply the saved theme and script before first paint. */
+  (function () {
+    try {
+      var t = JSON.parse(localStorage.getItem('sde.theme') || '"light"');
+      var s = JSON.parse(localStorage.getItem('sde.script') || '"cyr"');
+      document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light';
+      document.documentElement.dataset.script = s === 'lat' ? 'lat' : 'cyr';
+    } catch (e) {}
+  })();
+</script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Golos+Text:wght@400;500;600;700&family=Literata:ital,opsz,wght@0,7..72,400..700;1,7..72,400..600&display=swap">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body>
+
+<header class="topbar" id="topbar">
+  <button class="icon-btn" data-action="toggle-sidebar" data-icon="menu" aria-label="Показать или скрыть список областей" title="Области"></button>
+  <a class="brand" href="#/all/terms" data-action="home" title="Все области">
+    <span class="brand-mark" aria-hidden="true">В</span>
+    <span class="brand-text"><b id="brand-title" lang="sr-Cyrl">Возачки испит</b><i>теория · eUprava · 1 702 вопроса</i></span>
+  </a>
+
+  <div class="search" id="gsearch" role="search">
+    <span data-icon="search" style="display:contents"></span>
+    <input id="gsearch-input" type="search" placeholder="Поиск: термин, слово, вопрос или qId" autocomplete="off" spellcheck="false" aria-label="Поиск по терминам, словам и вопросам">
+    <kbd>/</kbd>
+    <div class="search-pop" id="gsearch-pop" hidden></div>
+  </div>
+
+  <div class="topbar-right">
+    <div class="seg" id="script-seg" role="group" aria-label="Письмо сербского текста">
+      <button data-action="set-script" data-script="cyr" lang="sr-Cyrl" title="Сербский текст кириллицей">Ћирилица</button>
+      <button data-action="set-script" data-script="lat" lang="sr-Latn" title="Сербский текст латиницей">Latinica</button>
+    </div>
+    <span class="status-pill off" id="status-pill" role="status"><i></i><span>Подключение…</span></span>
+    <button class="inbox-btn" id="inbox-btn" data-action="open-inbox" data-icon="chat" title="Вопросы агенту">
+      <span class="lbl">Вопросы агенту</span>
+      <span class="badge pending" id="badge-pending" hidden>0</span>
+      <span class="badge answered" id="badge-answered" hidden>0</span>
+    </button>
+    <button class="icon-btn" id="btn-theme" data-action="toggle-theme" aria-label="Переключить тему"></button>
+  </div>
+</header>
+
+<div class="layout">
+  <aside class="sidebar" id="sidebar" aria-label="Области и подобласти"></aside>
+  <div id="sb-scrim" class="scrim" data-action="close-sidebar"></div>
+  <main class="main" id="main">
+    <div class="page">
+      <div class="boot">Загружаю области, термины и словарь…</div>
+      <noscript><p>Приложению нужен JavaScript.</p></noscript>
+    </div>
+  </main>
+</div>
+
+<div id="drawer-root"></div>
+<div id="modal-root"></div>
+<div id="lightbox-root"></div>
+<div class="toasts" id="toasts" aria-live="polite"></div>
+
+<script src="assets/cheatsheets.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>

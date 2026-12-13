@@ -1,0 +1,15 @@
+.DS_Store
+*.tmp
+__pycache__/
+
+# Exclude raw scrape scripts and early snapshots containing eUprava session GUID
+scripts/fetch_all_questions.py
+scripts/download_images.py
+scripts/generate_materials.py
+data/questions_area1_2.json
+data/glossary_terms.json
+data/vocabulary_words.json
+data/glossary_extra_areas3_14.json
+data/vocabulary_extra_areas3_14.json
+glossary_area1_2.md
+vocabulary_area1_2.md
