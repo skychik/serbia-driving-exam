@@ -13,8 +13,8 @@
   --line-2: #cdc2ae;
   --ink: #1c1915;
   --ink-2: #474036;
-  --muted: #766d60;
-  --faint: #a2988a;
+  --muted: #5d554a;
+  --faint: #6f665a;
 
   --accent: #1f47a8;
   --accent-ink: #ffffff;
@@ -44,8 +44,8 @@
   --line-2: #3b3f4c;
   --ink: #ece8df;
   --ink-2: #cbc6bb;
-  --muted: #969085;
-  --faint: #6b675f;
+  --muted: #a6a095;
+  --faint: #989288;
 
   --accent: #a3b9ff;
   --accent-ink: #101a36;
@@ -469,10 +469,11 @@ a.rule:hover { border-color: var(--accent); color: var(--accent); }
 .h-more { padding: 0 0 10px 22px; font-size: 13.5px; color: var(--ink-2); }
 .h-more p { margin-bottom: 6px; }
 .h-trap { color: var(--amber); }
+.view { scroll-margin-top: calc(var(--top) + 60px); }
 .pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; margin: 0 0 14px; }
 .q-list + .pager { margin: 18px 0 0; }
 .pager-info { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.pager-btns { display: flex; align-items: center; gap: 4px; }
+.pager-btns { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; max-width: 100%; }
 .pg { min-width: 34px; height: 34px; padding: 0 8px; display: inline-grid; place-items: center; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); font-size: 13.5px; font-variant-numeric: tabular-nums; }
 .pg:hover:not(:disabled) { border-color: var(--ink-2); }
 .pg.on { background: var(--ink); border-color: var(--ink); color: var(--bg); font-weight: 600; }
@@ -585,7 +586,7 @@ textarea::placeholder, .modal input::placeholder { color: var(--faint); }
 .toasts { position: fixed; z-index: 100; left: 50%; bottom: 22px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; width: max-content; max-width: calc(100vw - 24px); }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: 14px; padding: 10px 16px; border-radius: 11px; background: var(--ink); color: var(--bg); font-size: 14px; box-shadow: var(--shadow-2); opacity: 0; transform: translateY(8px); transition: opacity .2s, transform .2s; max-width: 560px; }
 .toast.in { opacity: 1; transform: none; }
-.toast.bad { background: var(--bad); color: #fff; }
+.toast.bad { background: #b2362b; color: #ffffff; }
 .toast.agent { background: var(--agent); color: var(--bg); }
 .toast .link { color: inherit; font-weight: 700; white-space: nowrap; }
 

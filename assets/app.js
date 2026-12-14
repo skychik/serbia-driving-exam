@@ -13,10 +13,21 @@ const plural = (n, f) => { const a = Math.abs(n) % 100, b = a % 10; return a > 1
 const debounce = (fn, ms) => { let t; return (...a) => { clearTimeout(t); t = setTimeout(() => fn(...a), ms); }; };
 const clip = (s, n = 120) => { s = String(s || '').replace(/\s+/g, ' ').trim(); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
 const stamp = () => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`; };
+let storageWarned = false;
 const LS = {
   get(k, d) { try { const v = localStorage.getItem('sde.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set(k, v) { try { localStorage.setItem('sde.' + k, JSON.stringify(v)); } catch (e) { /* storage is optional */ } },
+  set(k, v) {
+    try { localStorage.setItem('sde.' + k, JSON.stringify(v)); return true; }
+    catch (e) {
+      if (!storageWarned && typeof toast === 'function') {
+        storageWarned = true;
+        toast('Браузер не смог сохранить данные (переполнено или отключено хранилище). Экспортируйте резервную копию.', { kind: 'bad', action: { label: 'Экспорт JSON', fn: () => exportJson() } });
+      }
+      return false;
+    }
+  },
 };
+const makeId = () => (typeof crypto !== 'undefined' && crypto.randomUUID ? crypto.randomUUID() : ('id-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10)));
 const Q_WORDS = ['вопрос', 'вопроса', 'вопросов'];
 const PT_WORDS = ['балл', 'балла', 'баллов'];
 
@@ -147,9 +158,22 @@ const srH = (cyr, lat, cls = '') => `<span class="sr${cls ? ' ' + cls : ''}" lan
 const srStressed = x => (isLat() ? toLat(x.lat_stressed || x.cyr_stressed || x.lat || x.cyr || '') : (x.cyr_stressed || x.cyr || x.lat || ''));
 const srAltStressed = x => (isLat() ? (x.cyr_stressed || x.cyr || '') : toLat(x.lat_stressed || x.cyr_stressed || x.lat || x.cyr || ''));
 const GH_REPO = 'skychik/serbia-driving-exam';
+function fullImgUrl(rel) {
+  if (!rel) return '';
+  if (/^https?:\/\//i.test(rel)) return rel;
+  if (S.mode === 'server') return rel;
+  try { return new URL(rel, location.href).href; } catch (e) { return rel; }
+}
 function openGithubIssue(title, body) {
-  const u = `https://github.com/${GH_REPO}/issues/new?title=${encodeURIComponent(clip(title, 110))}&body=${encodeURIComponent(String(body || '').slice(0, 3800))}`;
-  window.open(u, '_blank', 'noopener');
+  const cleanTitle = clip(title, 110);
+  const fullBody = String(body || '');
+  const makeUrl = b => `https://github.com/${GH_REPO}/issues/new?title=${encodeURIComponent(cleanTitle)}&body=${encodeURIComponent(b)}`;
+  let url = makeUrl(fullBody);
+  if (url.length > 7200) {
+    copyText(fullBody, 'Текст слишком длинный для URL — полная версия скопирована в буфер, вставьте её в GitHub Issue.');
+    url = makeUrl('Полный текст вопросов скопирован в буфер обмена — вставьте его сюда (Ctrl+V / Cmd+V).\n\n---\n' + fullBody.slice(0, 1200) + '\n…');
+  }
+  window.open(url, '_blank', 'noopener');
 }
 
 /* ───────────────────────── API layer ───────────────────────── */
@@ -170,7 +194,7 @@ function setOnline(v) {
   S.online = v;
   refreshTopbar();
 }
-/* Server write. On a network failure the call is queued and replayed after reconnect. */
+/* Server write. On network or 5xx failure the call is queued and replayed after reconnect. */
 async function apiMutate(method, path, body) {
   if (S.mode !== 'server') return null;
   try {
@@ -178,22 +202,40 @@ async function apiMutate(method, path, body) {
     setOnline(true);
     return r;
   } catch (e) {
-    if (e.status) throw e;
+    if (e.status && e.status >= 400 && e.status < 500) throw e;
     setOnline(false);
     S.outbox.push({ method, path, body });
     LS.set('outbox', S.outbox);
     return null;
   }
 }
+let outboxFlushing = null;
 async function flushOutbox() {
   if (S.mode !== 'server' || !S.outbox.length) return false;
-  const queue = S.outbox.slice();
-  for (const op of queue) {
-    try { await API.send(op.method, op.path, op.body); } catch (e) { if (!e.status) return false; }
-    S.outbox.shift();
-    LS.set('outbox', S.outbox);
-  }
-  return true;
+  if (outboxFlushing) return outboxFlushing;
+  outboxFlushing = (async () => {
+    let any = false;
+    while (S.outbox.length) {
+      const op = S.outbox[0];
+      try {
+        await API.send(op.method, op.path, op.body);
+        S.outbox.shift();
+        LS.set('outbox', S.outbox);
+        any = true;
+      } catch (e) {
+        if (!e.status || e.status >= 500) {
+          setOnline(false);
+          break; // Retry later without dropping
+        }
+        // Permanent 4xx error: remove poison op and warn user
+        S.outbox.shift();
+        LS.set('outbox', S.outbox);
+        toast(`Отложенное изменение отклонено сервером (HTTP ${e.status})`, { kind: 'bad' });
+      }
+    }
+    return any;
+  })().finally(() => { outboxFlushing = null; });
+  return outboxFlushing;
 }
 
 /* ───────────────────────── data init ───────────────────────── */
@@ -277,14 +319,20 @@ async function loadScope(areaId, subId) {
 
 /* custom terms / words live in notes.customTerms / notes.customWords */
 function rebuildCustom() {
-  S.customTerms = (S.notes.customTerms || []).map(t => Object.assign({}, t, {
-    id: 'c-' + t.id, rawId: t.id, custom: true, group: 'Мои термины',
-    areas: t.areas || (t.areaId ? [t.areaId] : []), subcategories: t.subcategories || (t.subId ? [t.subId] : []),
-    examples: t.examples || (t.example ? [t.example] : []),
-  }));
-  S.customWords = (S.notes.customWords || []).map(w => Object.assign({}, w, {
+  S.customTerms = (S.notes.customTerms || []).filter(t => t && typeof t === 'object' && t.cyr).map(t => {
+    const areas = Array.isArray(t.areas) ? t.areas : (t.areaId ? [String(t.areaId)] : []);
+    const subs = Array.isArray(t.subcategories) ? t.subcategories : (t.subId ? [String(t.subId)] : []);
+    const ex = Array.isArray(t.examples) ? t.examples : (typeof t.example === 'string' && t.example ? [t.example] : []);
+    return Object.assign({}, t, {
+      id: 'c-' + t.id, rawId: t.id, custom: true, group: 'Мои термины',
+      areas, subcategories: subs, examples: ex,
+      global: typeof t.global === 'boolean' ? t.global : (!areas.length && !subs.length),
+    });
+  });
+  S.customWords = (S.notes.customWords || []).filter(w => w && typeof w === 'object' && w.cyr).map(w => Object.assign({}, w, {
     key: 'c-' + w.id, rawId: w.id, custom: true, cat: w.cat || 'nouns',
-    areas_found: w.areaId ? [w.areaId] : [], sub_all: w.subId ? [w.subId] : [], sub: [],
+    areas_found: w.areaId ? [String(w.areaId)] : [], sub_all: w.subId ? [String(w.subId)] : [], sub: [],
+    global: typeof w.global === 'boolean' ? w.global : (!w.areaId && !w.subId),
   }));
   S.words.forEach(w => { w.key = w.cyr; });
   S.allWords = S.customWords.concat(S.words);
@@ -292,9 +340,10 @@ function rebuildCustom() {
   S.allTerms = S.customTerms.concat(S.terms);
 }
 function recomputeStats() {
-  const st = { all: { done: 0, ok: 0 }, area: {}, sub: {}, marked: Object.keys(S.progress.marked).length };
-  for (const r of Object.values(S.progress.answered)) {
-    if (!r) continue;
+  const markedCnt = Object.values(S.progress.marked || {}).filter(m => m && !m.deleted).length;
+  const st = { all: { done: 0, ok: 0 }, area: {}, sub: {}, marked: markedCnt };
+  for (const r of Object.values(S.progress.answered || {})) {
+    if (!r || r.deleted) continue;
     const ok = r === true || !!r.ok;
     st.all.done++; if (ok) st.all.ok++;
     if (r.a) { const x = (st.area[r.a] = st.area[r.a] || { done: 0, ok: 0 }); x.done++; if (ok) x.ok++; }
@@ -318,10 +367,12 @@ function applyNoteLocal(body) {
     else delete n[body.bucket][body.key];
   } else if (body.action === 'add_custom_word') {
     n.customWords = n.customWords || [];
-    n.customWords.unshift(Object.assign({ id: 'L' + Math.random().toString(36).slice(2, 8), createdAt: stamp() }, body.word));
+    const entry = Object.assign({ id: makeId(), createdAt: stamp() }, body.word);
+    if (!n.customWords.some(w => w.id === entry.id)) n.customWords.unshift(entry);
   } else if (body.action === 'add_custom_term') {
     n.customTerms = n.customTerms || [];
-    n.customTerms.unshift(Object.assign({ id: 'L' + Math.random().toString(36).slice(2, 8), createdAt: stamp() }, body.term));
+    const entry = Object.assign({ id: makeId(), createdAt: stamp() }, body.term);
+    if (!n.customTerms.some(t => t.id === entry.id)) n.customTerms.unshift(entry);
   } else if (body.action === 'delete_custom_word') {
     n.customWords = (n.customWords || []).filter(w => w.id !== body.id);
   } else if (body.action === 'delete_custom_term') {
@@ -329,6 +380,12 @@ function applyNoteLocal(body) {
   }
 }
 async function saveNotes(body) {
+  // Generate stable client UUID before sending so offline/reconnect IDs match server IDs (M3).
+  if (body.action === 'add_custom_word' && body.word && !body.word.id) {
+    body = Object.assign({}, body, { word: Object.assign({ id: makeId(), createdAt: stamp() }, body.word) });
+  } else if (body.action === 'add_custom_term' && body.term && !body.term.id) {
+    body = Object.assign({}, body, { term: Object.assign({ id: makeId(), createdAt: stamp() }, body.term) });
+  }
   let r = null;
   try { r = await apiMutate('POST', '/api/notes', body); }
   catch (e) { toast('Сервер отклонил запрос: ' + e.message, { kind: 'bad' }); return false; }
@@ -340,10 +397,11 @@ async function saveNotes(body) {
   return true;
 }
 async function addInbox(payload) {
+  const enriched = Object.assign({ id: makeId(), createdAt: stamp() }, payload);
   let item = null;
-  try { const r = await apiMutate('POST', '/api/inbox', payload); item = r && r.item; }
+  try { const r = await apiMutate('POST', '/api/inbox', enriched); item = r && r.item; }
   catch (e) { toast('Сервер отклонил запрос: ' + e.message, { kind: 'bad' }); return null; }
-  if (!item) item = Object.assign({ id: 'L' + Math.random().toString(36).slice(2, 8), createdAt: stamp(), status: 'pending', agentAnswer: '', updatedAt: null, local: true }, payload);
+  if (!item) item = Object.assign({ status: 'pending', agentAnswer: '', updatedAt: null, local: true }, enriched);
   S.inbox.unshift(item);
   if (S.mode !== 'server') LS.set('inbox', S.inbox);
   refreshTopbar();
@@ -351,18 +409,24 @@ async function addInbox(payload) {
 }
 async function deleteInbox(id) {
   const item = S.inbox.find(i => i.id === id);
-  if (!item) return;
-  if (!item.local) { try { await apiMutate('DELETE', '/api/inbox/' + encodeURIComponent(id)); } catch (e) { /* already gone */ } }
-  else if (S.outbox.length) {
-    S.outbox = S.outbox.filter(op => !(op.path === '/api/inbox' && op.body && op.body.userQuestion === item.userQuestion && op.body.targetId === item.targetId));
+  if (!item) return false;
+  if (!item.local) {
+    try { await apiMutate('DELETE', '/api/inbox/' + encodeURIComponent(id)); }
+    catch (e) {
+      if (e.status !== 404) { toast('Не удалось удалить вопрос: ' + e.message, { kind: 'bad' }); return false; }
+    }
+  } else if (S.outbox.length) {
+    S.outbox = S.outbox.filter(op => !(op.path === '/api/inbox' && op.body && op.body.id === item.id));
     LS.set('outbox', S.outbox);
   }
   S.inbox = S.inbox.filter(i => i.id !== id);
   if (S.mode !== 'server') LS.set('inbox', S.inbox);
   refreshTopbar();
+  return true;
 }
 let inboxSig = '';
-const sigOf = items => items.map(i => i.id + ':' + (isAnswered(i) ? 1 : 0) + ':' + String(i.agentAnswer || '').length).join('|');
+let inboxRenderDeferred = false;
+const sigOf = items => items.map(i => `${i.id}:${i.status || ''}:${i.updatedAt || ''}:${i.agentAnswer || ''}:${i.userQuestion || ''}`).join('\n');
 async function pollInbox(manual) {
   if (S.mode !== 'server') { if (manual) toast('Автономный режим: очередь хранится в браузере'); return; }
   try {
@@ -372,11 +436,15 @@ async function pollInbox(manual) {
     if (wasOffline || S.outbox.length) {
       const flushed = await flushOutbox();
       if (LS.get('progressDirty', false)) pushProgress();
-      if (flushed) { const n = await API.get('/api/notes').catch(() => null); if (n) { S.notes = Object.assign(emptyNotes(), n); rebuildCustom(); } return pollInbox(manual); }
+      if (flushed) {
+        const n = await API.get('/api/notes').catch(() => null);
+        if (n) { S.notes = Object.assign(emptyNotes(), n); rebuildCustom(); buildMatchers(); }
+        return pollInbox(manual);
+      }
     }
     const items = r.items || [];
     const sig = sigOf(items);
-    if (sig !== inboxSig) {
+    if (sig !== inboxSig || inboxRenderDeferred) {
       const before = new Set(S.inbox.filter(isAnswered).map(i => i.id));
       const fresh = items.filter(i => isAnswered(i) && !before.has(i.id));
       S.inbox = items;
@@ -384,7 +452,8 @@ async function pollInbox(manual) {
       refreshTopbar();
       const act = document.activeElement;
       const typing = act && act.matches && act.matches('input, textarea, select');
-      if (!D.open && !$('#modal') && !typing) softRender();
+      if (!D.open && !$('#modal') && !typing) { inboxRenderDeferred = false; softRender(); }
+      else inboxRenderDeferred = true;
       if (fresh.length && inboxReady) {
         toast(fresh.length === 1 ? `Агент ответил: ${clip(fresh[0].contextTitle || fresh[0].userQuestion, 60)}` : `Агент ответил на ${fresh.length} ${plural(fresh.length, Q_WORDS)}`,
           { kind: 'agent', action: { label: 'Открыть', fn: () => { S.iv.filter = 'answered'; go({ view: 'inbox' }); } } });
@@ -399,26 +468,72 @@ async function pollInbox(manual) {
 let inboxReady = false;
 
 /* ───────────────────────── progress ───────────────────────── */
-const ansOf = qId => S.progress.answered[qId] || null;
+const ansOf = qId => { const r = S.progress.answered[qId]; return r && !r.deleted ? r : null; };
+const isMarked = qId => { const m = S.progress.marked[qId]; return !!(m && !m.deleted); };
+function mergeProgressMaps(base, inc) {
+  const out = Object.assign({}, base || {});
+  for (const [k, v] of Object.entries(inc || {})) {
+    if (!v || typeof v !== 'object') continue;
+    const cur = out[k];
+    const ct = cur && typeof cur === 'object' ? (cur.t || 0) : 0;
+    const vt = v.t || 0;
+    if (!cur || vt >= ct) out[k] = v;
+  }
+  return out;
+}
+let progressRev = 0;
+let pendingDelta = { answered: {}, marked: {} };
 async function pushProgress() {
   if (S.mode !== 'server') return;
+  const rev = progressRev;
+  const payload = Object.keys(pendingDelta.answered).length || Object.keys(pendingDelta.marked).length
+    ? { answered: Object.assign({}, pendingDelta.answered), marked: Object.assign({}, pendingDelta.marked) }
+    : { answered: S.progress.answered, marked: S.progress.marked };
   try {
-    await API.send('POST', '/api/progress', { answered: S.progress.answered, marked: S.progress.marked });
-    LS.set('progressDirty', false);
+    const r = await API.send('POST', '/api/progress', payload);
+    if (r && r.progress) {
+      S.progress.answered = mergeProgressMaps(r.progress.answered, S.progress.answered);
+      S.progress.marked = mergeProgressMaps(r.progress.marked, S.progress.marked);
+      LS.set('progress', S.progress);
+    }
+    if (rev === progressRev) {
+      pendingDelta = { answered: {}, marked: {} };
+      LS.set('progressDirty', false);
+    }
     setOnline(true);
   } catch (e) {
     LS.set('progressDirty', true);
     if (!e.status) setOnline(false);
   }
 }
-const pushProgressSoon = debounce(pushProgress, 700);
-function progressChanged(qId) {
+const pushProgressSoon = debounce(pushProgress, 500);
+function progressChanged(qId, kind) {
+  progressRev++;
+  if (qId != null) {
+    if (kind === 'mark') pendingDelta.marked[qId] = S.progress.marked[qId];
+    else pendingDelta.answered[qId] = S.progress.answered[qId];
+  }
   recomputeStats();
   LS.set('progress', S.progress);
-  pushProgressSoon();
+  if (S.mode === 'server') {
+    LS.set('progressDirty', true);
+    pushProgressSoon();
+  }
   renderSidebar();
   updateQChips();
   updateScopeStats();
+  if (S.view === 'questions' && QV.all && QV.filter !== 'all' && qId != null) {
+    const q = QV.byId.get(qId);
+    const keep = q && (qPass[QV.filter] || qPass.all)(q);
+    if (!keep) {
+      const prevIdx = QV.idx;
+      applyQFilter();
+      QV.idx = Math.max(0, Math.min(prevIdx, QV.ids.length - 1));
+      QV.page = Math.floor(QV.idx / PAGE);
+      fillQ();
+      return;
+    }
+  }
   if (qId != null) updateJumperCell(qId);
 }
 
@@ -433,7 +548,7 @@ function scopeQCount() {
 function scopeTerms() {
   const a = S.areaId, s = S.subId;
   return S.allTerms.filter(t => {
-    if (a === 'ALL') return true;
+    if (a === 'ALL' || t.global) return true;
     if (s) return (t.subcategories || []).includes(s);
     return (t.areas || []).includes(a);
   });
@@ -441,7 +556,7 @@ function scopeTerms() {
 function scopeWords() {
   const a = S.areaId, s = S.subId;
   return S.allWords.filter(w => {
-    if (a === 'ALL') return true;
+    if (a === 'ALL' || w.global) return true;
     if (s) return (w.sub_all || []).includes(s) || (w.sub || []).includes(s);
     return (w.areas_found || []).includes(a) || (w.sub || []).some(id => S.subById[id] && S.subById[id].areaId === a);
   });
@@ -510,7 +625,8 @@ function md(s) {
   return out;
 }
 const qref = id => `<button class="qref" data-action="open-q" data-qid="${id}" title="Открыть вопрос ${id}">qId ${id}</button>`;
-const withQrefs = html => html.replace(/\(?\bqId\s+(\d+)\)?/g, (_, id) => qref(id));
+const withQrefs = html => html.replace(/\(?\bqId\s+(\d+(?:\s*,\s*\d+)*)\)?/g, (_, list) => list.split(/\s*,\s*/).map(id => qref(id)).join(' '));
+const inlineFmt = s => withQrefs(esc(s).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>'));
 /* Cheat-sheet markup: {{serbian}}, **bold**, [[q:123]] */
 function rich(s) {
   return esc(s)
@@ -579,11 +695,15 @@ function go(p, opts = {}) {
     if (S.areaId !== 'ALL') { S.expanded.add(S.areaId); LS.set('expanded', [...S.expanded]); }
   } else if ('subId' in p) S.subId = p.subId;
   if (p.view) S.view = p.view;
-  if (scopeKey() !== before && !opts.keepSearch) { S.tv.search = ''; S.wv.search = ''; QV.search = ''; }
+  if (scopeKey() !== before) {
+    if (!opts.keepSearch) { S.tv.search = ''; S.wv.search = ''; QV.search = ''; }
+    QV.key = null; QV.all = null; QV.ids = [];
+  }
   const h = hashOf();
   if (location.hash !== h) { if (opts.replace) history.replaceState(null, '', h); else history.pushState(null, '', h); }
   LS.set('last', { areaId: S.areaId, subId: S.subId, view: S.view });
   document.body.classList.remove('sb-open');
+  syncInert();
   render();
   if (!opts.keepScroll) window.scrollTo(0, 0);
 }
@@ -598,7 +718,7 @@ function refreshTopbar() {
     const on = S.mode === 'server' && S.online;
     pill.className = 'status-pill ' + (on ? 'on' : 'off');
     pill.querySelector('span').textContent = on ? 'Локальный сервер подключён' : 'Автономный режим';
-    pill.title = on ? 'Очередь, заметки и прогресс сохраняются в папку data/' : (S.mode === 'server' ? 'Сервер не отвечает. Изменения сохранены в браузере и уйдут на сервер после подключения.' : 'Данные сохраняются только в этом браузере. Запустите python3 scripts/study_server.py');
+    pill.title = on ? 'Очередь, заметки и прогресс сохраняются в папку local_state/' : (S.mode === 'server' ? 'Сервер не отвечает. Изменения сохранены в браузере и уйдут на сервер после подключения.' : 'Данные сохраняются только в этом браузере. Запустите python3 scripts/study_server.py');
   }
   const p = pendingCount(), a = answeredCount();
   const fresh = S.inbox.some(i => isAnswered(i) && !S.seen.has(i.id));
@@ -796,9 +916,9 @@ function termCard(t) {
         ${t.rule ? (url ? `<a class="rule" href="${esc(url)}" target="_blank" rel="noopener" title="Открыть статью закона на paragraf.rs">${ic('scale')}<span>${esc(t.rule)}</span>${ic('ext')}</a>` : `<span class="rule plain">${esc(t.rule)}</span>`) : ''}
       </div>
     </header>
-    ${t.meaning ? `<p class="term-meaning">${esc(t.meaning)}</p>` : ''}
-    ${t.etymology ? callout('etym', 'Этимология и мнемоника', esc(t.etymology), 'bulb') : ''}
-    ${t.trap ? callout('trap', 'Ловушка экзамена', esc(t.trap), 'warn') : ''}
+    ${t.meaning ? `<p class="term-meaning">${inlineFmt(t.meaning)}</p>` : ''}
+    ${t.etymology ? callout('etym', 'Этимология и мнемоника', inlineFmt(t.etymology), 'bulb') : ''}
+    ${t.trap ? callout('trap', 'Ловушка экзамена', inlineFmt(t.trap), 'warn') : ''}
     ${examples.length ? `<div class="examples"><div class="examples-h">Из экзаменационных билетов</div><ul>${examples.map(e => `<li class="sr" lang="${L()}">${withQrefs(esc(srMix(e)))}</li>`).join('')}</ul></div>` : ''}
     ${noteBlock('terms', t.id, 'term', t.id)}${agentBlocks('term', t.id)}
     <footer class="card-actions">${askBtn('term', t.id)}${noteBtn('term', t.id, !!noteOf('terms', t.id))}
@@ -878,7 +998,7 @@ const qPass = {
   all: () => true,
   todo: q => !ansOf(q.qId),
   bad: q => { const r = ansOf(q.qId); return !!r && !r.ok; },
-  marked: q => !!S.progress.marked[q.qId],
+  marked: q => isMarked(q.qId),
   img: q => !!q.imageUrl,
   p3: q => q.Points === 3,
 };
@@ -958,7 +1078,7 @@ function fillQ() {
 }
 function jbClass(qId, i) {
   const r = ansOf(qId);
-  return 'jb' + (r ? (r.ok ? ' ok' : ' bad') : '') + (S.progress.marked[qId] ? ' mk' : '') + (i === QV.idx ? ' cur' : '');
+  return 'jb' + (r ? (r.ok ? ' ok' : ' bad') : '') + (isMarked(qId) ? ' mk' : '') + (i === QV.idx ? ' cur' : '');
 }
 function focusHtml() {
   const n = QV.ids.length;
@@ -1000,7 +1120,7 @@ function listHtml() {
 }
 function questionHtml(q, num, total, focus) {
   if (!q) return '';
-  const r = ansOf(q.qId), draft = QV.draft.get(q.qId) || new Set(), marked = !!S.progress.marked[q.qId];
+  const r = ansOf(q.qId), draft = QV.draft.get(q.qId) || new Set(), marked = isMarked(q.qId);
   const sel = r ? new Set(r.sel || []) : draft;
   const sub = S.subById[q.subId];
   const showSub = !S.subId && sub;
@@ -1124,21 +1244,21 @@ function qCheck(qId) {
   const ok = correct.length === d.size && correct.every(p => d.has(p));
   S.progress.answered[qId] = { sel: [...d], ok, a: q.areaId, s: q.subId, t: Date.now() };
   QV.draft.delete(qId);
-  progressChanged(qId);
+  progressChanged(qId, 'answer');
   refreshQuestion(qId);
   return true;
 }
 function qReset(qId) {
-  delete S.progress.answered[qId];
+  S.progress.answered[qId] = { deleted: true, t: Date.now() };
   QV.draft.delete(qId);
-  progressChanged(qId);
+  progressChanged(qId, 'answer');
   refreshQuestion(qId);
 }
 function qMark(qId) {
   const q = QV.byId.get(qId) || S.qIndex.get(qId);
-  if (S.progress.marked[qId]) delete S.progress.marked[qId];
+  if (isMarked(qId)) S.progress.marked[qId] = { deleted: true, t: Date.now() };
   else S.progress.marked[qId] = { a: q ? q.areaId : '', s: q ? q.subId : '', t: Date.now() };
-  progressChanged(qId);
+  progressChanged(qId, 'mark');
   refreshQuestion(qId);
 }
 async function jumpToQuestion(qId, areaId, subId) {
@@ -1196,8 +1316,8 @@ function inboxView() {
   const chip = (id, label, n) => `<button class="chip${f === id ? ' on' : ''}" data-action="i-filter" data-f="${id}">${label}<i>${n}</i></button>`;
   const server = S.mode === 'server';
   const how = server
-    ? `Очередь хранится в <code>data/agent_inbox.json</code>. Напишите агенту в чате: «ответь на вопросы из Inbox». Ответы появятся здесь сами.`
-    : `Автономный режим: очередь хранится в этом браузере. Скопируйте ожидающие вопросы и вставьте их в чат с агентом. Чтобы агент видел очередь сам, запустите <code>python3 scripts/study_server.py</code>.`;
+    ? `Очередь хранится в <code>local_state/agent_inbox.json</code> (не коммитится в Git). Напишите агенту в чате: «ответь на вопросы из Inbox». Ответы появятся здесь сами.`
+    : `Автономный режим: очередь хранится в этом браузере. Скопируйте ожидающие вопросы в чат или отправьте в GitHub Issue. Локально можно запустить <code>python3 scripts/study_server.py</code>.`;
   const body = list.length ? `<div class="inbox-list">${list.map(inboxCard).join('')}</div>`
     : emptyState(all ? 'В этом разделе пусто' : 'Вопросов агенту пока нет',
       all ? 'Выберите другой фильтр.' : 'Нажмите «Уточнить у агента» в любой карточке термина, слова или вопроса. Запрос попадёт сюда.',
@@ -1267,6 +1387,10 @@ function inboxItemText(i, n) {
   const lines = [`${n ? n + ') ' : ''}[№ ${i.id}] ${targetLabel(i)}${placeLabel(i) ? ' · ' + placeLabel(i) : ''}`];
   if (i.contextTitle) lines.push(`   Контекст: ${i.contextTitle}`);
   if (i.contextSnippet) lines.push(`   Текст: ${String(i.contextSnippet).replace(/\n/g, '\n          ')}`);
+  if (i.targetType === 'question') {
+    const q = S.qIndex.get(Number(i.targetId));
+    if (q && q.imageUrl) lines.push(`   Иллюстрация: ${fullImgUrl(q.imageUrl)}`);
+  }
   lines.push(`   Вопрос: ${String(i.userQuestion || '').replace(/\n/g, '\n           ')}`);
   return lines.join('\n');
 }
@@ -1317,12 +1441,16 @@ function pick(list, preferred) { return list && list.length ? (list.includes(pre
 function ctxFor(type, id) {
   if (type === 'term') {
     const t = findTerm(id); if (!t) return null;
-    return { type, id: t.id, areaId: pick(t.areas, S.areaId), subId: pick(t.subcategories, S.subId), cyr: t.cyr, lat: t.lat, ru: t.ru, stress: t.cyr_stressed, idLabel: 'termId ' + t.id,
+    const subId = pick(t.subcategories, S.subId);
+    const areaId = (subId && S.subById[subId] && S.subById[subId].areaId) || pick(t.areas, S.areaId);
+    return { type, id: t.id, areaId, subId, cyr: t.cyr, lat: t.lat, ru: t.ru, stress: t.cyr_stressed, idLabel: 'termId ' + t.id,
       title: `Термин: ${t.cyr} (${toLat(t.lat || t.cyr)})`, snippet: clip([t.ru, t.meaning].filter(Boolean).join(' — '), 420), extra: t.meaning, bucket: 'terms', key: t.id };
   }
   if (type === 'word') {
     const w = findWord(id); if (!w) return null;
-    return { type, id: w.key, areaId: pick(w.areas_found, S.areaId), subId: pick(w.sub_all, S.subId), cyr: w.cyr, lat: w.lat, ru: w.ru, stress: w.cyr_stressed, idLabel: 'слово',
+    const subId = pick(w.sub_all, S.subId);
+    const areaId = (subId && S.subById[subId] && S.subById[subId].areaId) || pick(w.areas_found, S.areaId);
+    return { type, id: w.key, areaId, subId, cyr: w.cyr, lat: w.lat, ru: w.ru, stress: w.cyr_stressed, idLabel: 'слово',
       title: `Слово: ${w.cyr} (${toLat(w.lat || w.cyr)})`, snippet: clip([w.ru, w.ex].filter(Boolean).join(' · '), 420), extra: w.etym, bucket: 'words', key: w.key };
   }
   if (type === 'question') {
@@ -1344,6 +1472,17 @@ function ctxFor(type, id) {
   }
   return { type: 'general', id: '', areaId: S.areaId === 'ALL' ? '' : S.areaId, subId: S.subId || '', cyr: '', idLabel: '', title: 'Общий вопрос по теории экзамена', snippet: '' };
 }
+function syncInert() {
+  const overlay = D.open || !!$('#modal') || !!($('#lightbox-root') && $('#lightbox-root').firstChild);
+  const top = $('#topbar'), lay = $('.layout'), sb = $('#sidebar');
+  if (top) top.inert = overlay;
+  if (lay) lay.inert = overlay;
+  if (sb) {
+    const mobile = window.matchMedia('(max-width: 980px)').matches;
+    sb.inert = overlay || (mobile && !document.body.classList.contains('sb-open'));
+  }
+  document.body.style.overflow = overlay ? 'hidden' : '';
+}
 function openDrawer(ctx, tab, preset) {
   if (!ctx) { toast('Не удалось открыть контекст', { kind: 'bad' }); return; }
   D.ctx = ctx; D.tab = ctx.bucket ? (tab || 'ask') : 'ask';
@@ -1351,6 +1490,7 @@ function openDrawer(ctx, tab, preset) {
   D.text = ''; D.note = ctx.bucket ? noteOf(ctx.bucket, ctx.key) : '';
   D.open = true; D.busy = false; D.returnFocus = document.activeElement;
   renderDrawer();
+  syncInert();
   requestAnimationFrame(() => {
     $('#drawer').classList.add('in');
     const ta = $(D.tab === 'note' ? '#d-note' : '#d-text');
@@ -1360,6 +1500,7 @@ function openDrawer(ctx, tab, preset) {
 function closeDrawer() {
   if (!D.open) return;
   D.open = false;
+  syncInert();
   const root = $('#drawer-root');
   const d = $('#drawer');
   if (d) d.classList.remove('in');
@@ -1402,13 +1543,13 @@ function renderDrawer() {
       <textarea id="d-text" rows="4" placeholder="Например: чем «претицање» отличается от «обилажење» в этой ситуации?">${esc(D.text)}</textarea>
     </div>
     ${history.length ? `<div class="d-section"><div class="d-label">Уже спрашивали · ${history.length}</div><ul class="d-history">${history.map(i => `<li class="${isAnswered(i) ? 'answered' : 'pending'}">${ic(isAnswered(i) ? 'check' : 'clock')}<span>${esc(clip(i.userQuestion, 120))}</span></li>`).join('')}</ul></div>` : ''}
-    <p class="d-hint">${server && S.online ? 'Запрос сохранится в <code>data/agent_inbox.json</code>. Агент ответит, когда вы попросите его в чате.' : server ? 'Сервер сейчас не отвечает. Запрос сохранится в браузере и уйдёт в очередь после подключения.' : 'Автономный режим: запрос сохранится в браузере. Скопируйте промпт и вставьте его в чат с агентом.'}</p>`;
+    <p class="d-hint">${server && S.online ? 'Запрос сохранится в <code>local_state/agent_inbox.json</code>. Агент ответит, когда вы попросите его в чате.' : server ? 'Сервер сейчас не отвечает. Запрос сохранится в браузере и уйдёт в очередь после подключения.' : 'Автономный режим: запрос сохранится в браузере. Скопируйте промпт в чат или откройте GitHub Issue.'}</p>`;
   const note = `
     <div class="d-section">
       <label class="d-label" for="d-note">Моя заметка или дополнение</label>
       <textarea id="d-note" rows="9" placeholder="Своя мнемоника, пример, уточнение от инструктора…">${esc(D.note)}</textarea>
     </div>
-    <p class="d-hint">${server ? 'Заметка сохраняется в <code>data/user_notes.json</code> и показывается в карточке.' : 'Заметка сохраняется в этом браузере и показывается в карточке.'}</p>`;
+    <p class="d-hint">${server ? 'Заметка сохраняется в <code>local_state/user_notes.json</code> и показывается в карточке.' : 'Заметка сохраняется в этом браузере и показывается в карточке.'}</p>`;
   root.innerHTML = `<div class="scrim show" data-action="d-close"></div>
     <aside class="drawer${wasIn ? ' in' : ''}" id="drawer" role="dialog" aria-modal="true" aria-label="Уточнить у агента">
       <header class="drawer-head">
@@ -1453,7 +1594,7 @@ function drawerPrompt() {
   if (c.type === 'question') {
     lines.push('', `Вопрос (ћирилица): ${c.q.Text.trim()}`, `Pitanje (latinica): ${toLat(c.q.Text_lat || c.q.Text).trim()}`, `Баллы: ${c.q.Points}, нужно выбрать ответов: ${c.q.ChoicesReq}`, 'Варианты ответа:');
     c.q.Choices.forEach((ch, i) => lines.push(`  ${ch.isCorrect ? '[✓]' : '[ ]'} ${i + 1}) ${ch.Text.trim()}`));
-    if (c.q.imageUrl) lines.push(`Иллюстрация: ${c.q.imageUrl}`);
+    if (c.q.imageUrl) lines.push(`Иллюстрация: ${fullImgUrl(c.q.imageUrl)}`);
   } else if (c.cyr) {
     lines.push('', `Текст (ћирилица): ${c.cyr}`, `Tekst (latinica): ${toLat(c.lat || c.cyr)}`);
     if (c.stress) lines.push(`Ударение: ${c.stress}`);
@@ -1490,9 +1631,10 @@ async function drawerSaveNote(text) {
 }
 
 /* ───────────────────────── modal: add custom term / word ───────────────────────── */
-let modalSubmit = null;
+let modalSubmit = null, modalReturnFocus = null;
 function openModal({ title, lead, fields, submit, onSubmit }) {
   modalSubmit = onSubmit;
+  modalReturnFocus = document.activeElement;
   $('#modal-root').innerHTML = `<div class="scrim show" data-action="m-close"></div>
     <form class="modal" id="modal" role="dialog" aria-modal="true" aria-label="${esc(title)}" novalidate>
       <header class="drawer-head"><div><div class="eyebrow">Свой материал</div><h2>${esc(title)}</h2></div><button type="button" class="icon-btn" data-action="m-close" aria-label="Закрыть">${ic('x')}</button></header>
@@ -1506,9 +1648,14 @@ function openModal({ title, lead, fields, submit, onSubmit }) {
       </div>
       <footer class="drawer-foot"><button class="btn primary" type="submit">${ic('check')}<span>${esc(submit)}</span></button><button class="btn ghost" type="button" data-action="m-close">Отмена</button></footer>
     </form>`;
+  syncInert();
   requestAnimationFrame(() => { const m = $('#modal'); if (m) { m.classList.add('in'); const f = m.querySelector('input,textarea,select'); if (f) f.focus(); } });
 }
-function closeModal() { $('#modal-root').innerHTML = ''; modalSubmit = null; }
+function closeModal() {
+  $('#modal-root').innerHTML = ''; modalSubmit = null;
+  syncInert();
+  if (modalReturnFocus && document.contains(modalReturnFocus)) modalReturnFocus.focus({ preventScroll: true });
+}
 function scopeHint() {
   const a = curArea(), s = curSub();
   return a ? `Будет привязано к теме: <b>${esc(s ? `${s.no} ${clip(sr(s.name_cyr), 60)}` : `Область ${a.order}. ${sr(a.name_cyr)}`)}</b>.` : 'Будет показано во всех областях.';
@@ -1526,7 +1673,7 @@ function addTermModal() {
       { name: 'etymology', label: 'Мнемоника', type: 'textarea', placeholder: 'Как запомнить' },
     ],
     onSubmit: async v => {
-      const term = Object.assign({}, v, { lat: v.lat || toLat(v.cyr), areas: S.areaId === 'ALL' ? [] : [S.areaId], subcategories: S.subId ? [S.subId] : [] });
+      const term = Object.assign({}, v, { lat: v.lat || toLat(v.cyr), areas: S.areaId === 'ALL' ? [] : [S.areaId], subcategories: S.subId ? [S.subId] : [], global: S.areaId === 'ALL' });
       if (await saveNotes({ action: 'add_custom_term', term })) { closeModal(); S.tv.search = ''; S.tv.filter = 'all'; softRender(); toast('Термин добавлен'); }
     },
   });
@@ -1543,20 +1690,29 @@ function addWordModal() {
       { name: 'etym', label: 'Мнемоника', type: 'textarea', placeholder: 'Как запомнить' },
     ],
     onSubmit: async v => {
-      const word = Object.assign({}, v, { lat: v.lat || toLat(v.cyr), areaId: S.areaId === 'ALL' ? '' : S.areaId, subId: S.subId || '' });
+      const word = Object.assign({}, v, { lat: v.lat || toLat(v.cyr), areaId: S.areaId === 'ALL' ? '' : S.areaId, subId: S.subId || '', global: S.areaId === 'ALL' });
       if (await saveNotes({ action: 'add_custom_word', word })) { closeModal(); S.wv.search = ''; S.wv.cat = 'all'; softRender(); toast('Слово добавлено'); }
     },
   });
 }
 
 /* ───────────────────────── lightbox ───────────────────────── */
+let lbReturnFocus = null;
 function openLightbox(src, qId) {
+  lbReturnFocus = document.activeElement;
   $('#lightbox-root').innerHTML = `<div class="lightbox" data-action="lb-close" role="dialog" aria-modal="true" aria-label="Иллюстрация к вопросу ${esc(qId)}">
-    <div class="lb-bar"><span class="tag mono">qId ${esc(qId)}</span><span class="lb-hint">Нажмите на изображение, чтобы увеличить до 100%</span><a class="btn ghost" href="${esc(src)}" target="_blank" rel="noopener">${ic('ext')}<span>Открыть в новой вкладке</span></a><button class="icon-btn" data-action="lb-close" aria-label="Закрыть">${ic('x')}</button></div>
+    <div class="lb-bar"><span class="tag mono">qId ${esc(qId)}</span><span class="lb-hint">Нажмите на изображение, чтобы увеличить до 100%</span><a class="btn ghost" href="${esc(src)}" target="_blank" rel="noopener">${ic('ext')}<span>Открыть в новой вкладке</span></a><button class="icon-btn" id="lb-close-btn" data-action="lb-close" aria-label="Закрыть">${ic('x')}</button></div>
     <div class="lb-stage"><img src="${esc(src)}" alt="Иллюстрация eUprava к вопросу ${esc(qId)}" data-action="lb-zoom" referrerpolicy="no-referrer"></div>
   </div>`;
+  syncInert();
+  const btn = $('#lb-close-btn');
+  if (btn) btn.focus({ preventScroll: true });
 }
-const closeLightbox = () => { $('#lightbox-root').innerHTML = ''; };
+const closeLightbox = () => {
+  $('#lightbox-root').innerHTML = '';
+  syncInert();
+  if (lbReturnFocus && document.contains(lbReturnFocus)) lbReturnFocus.focus({ preventScroll: true });
+};
 
 /* ───────────────────────── toasts & clipboard ───────────────────────── */
 function toast(msg, opts = {}) {
@@ -1598,27 +1754,101 @@ function exportJson() {
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+function validateImport(d) {
+  if (!d || typeof d !== 'object' || Array.isArray(d)) throw new Error('Корень JSON должен быть объектом');
+  const nextInbox = new Map(S.inbox.map(i => [i.id, i]));
+  if (d.inbox != null) {
+    if (typeof d.inbox !== 'object' || !Array.isArray(d.inbox.items)) throw new Error('inbox.items должен быть массивом');
+    for (const i of d.inbox.items) {
+      if (!i || typeof i !== 'object' || !i.id || typeof i.userQuestion !== 'string') throw new Error('Некорректный элемент в inbox.items');
+      nextInbox.set(String(i.id), Object.assign({}, nextInbox.get(String(i.id)) || {}, {
+        id: String(i.id),
+        createdAt: String(i.createdAt || stamp()),
+        targetType: String(i.targetType || 'general'),
+        targetId: String(i.targetId || ''),
+        areaId: String(i.areaId || ''),
+        subId: String(i.subId || ''),
+        contextTitle: String(i.contextTitle || ''),
+        contextSnippet: String(i.contextSnippet || ''),
+        promptKind: String(i.promptKind || 'custom'),
+        userQuestion: i.userQuestion,
+        status: i.status === 'answered' ? 'answered' : 'pending',
+        agentAnswer: typeof i.agentAnswer === 'string' ? i.agentAnswer : '',
+        updatedAt: i.updatedAt ? String(i.updatedAt) : null,
+      }));
+    }
+  }
+  const nextNotes = Object.assign(emptyNotes(), JSON.parse(JSON.stringify(S.notes)));
+  if (d.notes != null) {
+    if (typeof d.notes !== 'object' || Array.isArray(d.notes)) throw new Error('notes должен быть объектом');
+    for (const b of ['terms', 'words', 'questions', 'subareas']) {
+      if (d.notes[b] == null) continue;
+      if (typeof d.notes[b] !== 'object' || Array.isArray(d.notes[b])) throw new Error(`notes.${b} должен быть объектом`);
+      for (const [k, v] of Object.entries(d.notes[b])) {
+        const text = typeof v === 'string' ? v : (v && typeof v === 'object' && typeof v.text === 'string' ? v.text : null);
+        if (text == null) throw new Error(`Некорректная заметка notes.${b}.${k}`);
+        if (text.trim()) nextNotes[b][k] = { text: text.trim(), updatedAt: (v && v.updatedAt) ? String(v.updatedAt) : stamp() };
+      }
+    }
+    if (d.notes.customTerms != null) {
+      if (!Array.isArray(d.notes.customTerms)) throw new Error('notes.customTerms должен быть массивом');
+      const have = new Set(nextNotes.customTerms.map(x => String(x.id)));
+      for (const t of d.notes.customTerms) {
+        if (!t || typeof t !== 'object' || typeof t.cyr !== 'string' || !t.cyr.trim()) throw new Error('Некорректный термин в customTerms');
+        if (t.examples != null && !Array.isArray(t.examples)) throw new Error('term.examples должен быть массивом строк');
+        if (t.areas != null && !Array.isArray(t.areas)) throw new Error('term.areas должен быть массивом');
+        if (t.subcategories != null && !Array.isArray(t.subcategories)) throw new Error('term.subcategories должен быть массивом');
+        const id = String(t.id || makeId());
+        if (!have.has(id)) {
+          have.add(id);
+          nextNotes.customTerms.push({
+            id, cyr: t.cyr.trim(), lat: String(t.lat || toLat(t.cyr)), ru: String(t.ru || ''),
+            meaning: String(t.meaning || ''), rule: String(t.rule || ''), trap: String(t.trap || ''),
+            etymology: String(t.etymology || ''),
+            areas: (t.areas || []).map(String), subcategories: (t.subcategories || []).map(String),
+            examples: (t.examples || []).map(String),
+            global: typeof t.global === 'boolean' ? t.global : !((t.areas && t.areas.length) || (t.subcategories && t.subcategories.length)),
+          });
+        }
+      }
+    }
+    if (d.notes.customWords != null) {
+      if (!Array.isArray(d.notes.customWords)) throw new Error('notes.customWords должен быть массивом');
+      const have = new Set(nextNotes.customWords.map(x => String(x.id)));
+      for (const w of d.notes.customWords) {
+        if (!w || typeof w !== 'object' || typeof w.cyr !== 'string' || !w.cyr.trim()) throw new Error('Некорректное слово в customWords');
+        const id = String(w.id || makeId());
+        if (!have.has(id)) {
+          have.add(id);
+          nextNotes.customWords.push({
+            id, cyr: w.cyr.trim(), lat: String(w.lat || toLat(w.cyr)), ru: String(w.ru || ''),
+            cat: String(w.cat || 'nouns'), ex: String(w.ex || ''), etym: String(w.etym || ''),
+            areaId: String(w.areaId || ''), subId: String(w.subId || ''),
+            global: typeof w.global === 'boolean' ? w.global : !(w.areaId || w.subId),
+          });
+        }
+      }
+    }
+  }
+  const nextProg = {
+    answered: mergeProgressMaps(S.progress.answered, d.progress && d.progress.answered),
+    marked: mergeProgressMaps(S.progress.marked, d.progress && d.progress.marked),
+  };
+  return { inbox: [...nextInbox.values()], notes: nextNotes, progress: nextProg };
+}
 function importJson(file) {
   const fr = new FileReader();
   fr.onload = () => {
     try {
-      const d = JSON.parse(fr.result);
-      const items = (d.inbox && d.inbox.items) || [];
-      const byId = new Map(S.inbox.map(i => [i.id, i]));
-      items.forEach(i => byId.set(i.id, Object.assign(byId.get(i.id) || {}, i)));
-      S.inbox = [...byId.values()];
-      if (d.notes) {
-        ['terms', 'words', 'questions', 'subareas'].forEach(b => { S.notes[b] = Object.assign({}, S.notes[b], d.notes[b]); });
-        ['customTerms', 'customWords'].forEach(b => { const have = new Set((S.notes[b] || []).map(x => x.id)); S.notes[b] = (S.notes[b] || []).concat((d.notes[b] || []).filter(x => !have.has(x.id))); });
-      }
-      if (d.progress) {
-        Object.assign(S.progress.answered, d.progress.answered || {});
-        Object.assign(S.progress.marked, d.progress.marked || {});
-      }
+      const parsed = JSON.parse(fr.result);
+      const next = validateImport(parsed);
+      S.inbox = next.inbox;
+      S.notes = next.notes;
+      S.progress = next.progress;
       LS.set('inbox', S.inbox); LS.set('notes', S.notes); LS.set('progress', S.progress);
       rebuildCustom(); buildMatchers(); recomputeStats(); render();
       toast('Импорт завершён');
-    } catch (e) { toast('Файл не похож на экспорт приложения', { kind: 'bad' }); }
+    } catch (e) { toast('Ошибка импорта: ' + (e && e.message ? e.message : 'некорректный JSON'), { kind: 'bad' }); }
   };
   fr.readAsText(file);
 }
@@ -1645,7 +1875,7 @@ function runSearch() {
   let qNote = '';
   if (S.allQ) {
     const isId = /^\d{3,6}$/.test(raw);
-    const qs = S.allQ.filter(q => (isId ? String(q.qId).startsWith(raw) : qBlob(q).includes(s)));
+    const qs = S.allQ.filter(q => (isId ? (String(q.qId).startsWith(raw) || qBlob(q).includes(s)) : qBlob(q).includes(s)));
     if (qs.length) {
       const items = qs.slice(0, 6).map(q => ({ a: 'open-q', d: { qid: q.qId }, main: clip(sr(q.Text, q.Text_lat), 92), side: `qId ${q.qId}`, mono: true }));
       if (qs.length > 6) items.push({ a: 'search-all-q', d: {}, main: `Показать все ${nf(qs.length)} ${plural(qs.length, Q_WORDS)} в билетах`, more: true });
@@ -1690,10 +1920,10 @@ function onClick(e) {
   const a = el.dataset.action, d = el.dataset;
   switch (a) {
     case 'toggle-sidebar':
-      if (window.matchMedia('(max-width: 980px)').matches) document.body.classList.toggle('sb-open');
+      if (window.matchMedia('(max-width: 980px)').matches) { document.body.classList.toggle('sb-open'); syncInert(); }
       else { const c = document.body.classList.toggle('sb-collapsed'); LS.set('sbCollapsed', c); }
       break;
-    case 'close-sidebar': document.body.classList.remove('sb-open'); break;
+    case 'close-sidebar': document.body.classList.remove('sb-open'); syncInert(); break;
     case 'home': e.preventDefault(); go({ areaId: 'ALL', view: 'terms' }); break;
     case 'set-script': S.script = d.script; LS.set('script', S.script); softRender(); if (D.open) renderDrawer(); break;
     case 'toggle-theme': S.theme = S.theme === 'dark' ? 'light' : 'dark'; LS.set('theme', S.theme); refreshTopbar(); break;
@@ -1768,7 +1998,7 @@ function onClick(e) {
     }
     case 'i-copy': { const i = S.inbox.find(x => x.id === d.id); if (i) copyText('Уточнение по теории сербского экзамена ПДД (eUprava).\n\n' + inboxItemText(i) + '\n\nОтвечай по-русски, сербские слова давай кириллицей и латиницей.', 'Вопрос скопирован'); break; }
     case 'i-jump': { const i = S.inbox.find(x => x.id === d.id); if (i) jumpToItem(i); break; }
-    case 'i-del': if (confirm('Удалить этот вопрос из очереди?')) deleteInbox(d.id).then(() => { softRender(); toast('Удалено из очереди'); }); break;
+    case 'i-del': if (confirm('Удалить этот вопрос из очереди?')) deleteInbox(d.id).then(ok => { if (ok) { softRender(); toast('Удалено из очереди'); } }); break;
     case 'export': exportJson(); break;
     case 'import': { const f = $('#import-file'); if (f) f.click(); break; }
     /* search */
@@ -1820,7 +2050,7 @@ function onKey(e) {
     if (D.open) return closeDrawer();
     const pop = $('#gsearch-pop');
     if (!pop.hidden) { pop.hidden = true; $('#gsearch-input').blur(); return; }
-    if (document.body.classList.contains('sb-open')) document.body.classList.remove('sb-open');
+    if (document.body.classList.contains('sb-open')) { document.body.classList.remove('sb-open'); syncInert(); }
     return;
   }
   if (t.id === 'gsearch-input') {
@@ -1830,14 +2060,18 @@ function onKey(e) {
       if (!GS.items.length) return;
       GS.sel = (GS.sel + (e.key === 'ArrowDown' ? 1 : -1) + GS.items.length) % GS.items.length;
       $$('.sp-item', pop).forEach((b, i) => { b.classList.toggle('sel', i === GS.sel); if (i === GS.sel) b.scrollIntoView({ block: 'nearest' }); });
-    } else if (e.key === 'Enter') { e.preventDefault(); pickSearch(GS.sel); }
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      if ($('#gsearch-input').value.trim() !== GS.q) runSearch();
+      pickSearch(GS.sel);
+    }
     return;
   }
   if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && D.open) { e.preventDefault(); if (D.tab === 'note') drawerSaveNote(D.note); else drawerSend(); return; }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
-  if (D.open || $('#modal') || $('#lightbox-root').firstChild) return;
+  if (D.open || $('#modal') || $('#lightbox-root').firstChild || document.body.classList.contains('sb-open')) return;
   if (e.key === '/') { e.preventDefault(); $('#gsearch-input').focus(); return; }
-  if (S.view !== 'questions' || QV.mode !== 'focus' || !QV.all || !QV.ids.length) return;
+  if (S.view !== 'questions' || QV.mode !== 'focus' || !QV.all || !QV.ids.length || QV.key !== scopeKey() || !$('#q-focus .card.q')) return;
   const qId = QV.ids[QV.idx], q = QV.byId.get(qId);
   if (e.key === 'ArrowRight') { e.preventDefault(); gotoIdx(QV.idx + 1); }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); gotoIdx(QV.idx - 1); }
@@ -1860,7 +2094,7 @@ function fallbackScreen(detail) {
     <h1 class="ctx-title ru">Откройте приложение через локальный сервер</h1>
     <p>${location.protocol === 'file:' ? 'Файл открыт напрямую (<code>file://</code>). В этом режиме браузер не даёт странице читать соседние JSON-файлы.' : 'Сервер не ответил, и статические файлы из <code>data/</code> недоступны.'}</p>
     <ol class="fallback-steps">
-      <li><b>Рекомендуется.</b> Запустите сервер в папке проекта и откройте <a href="http://127.0.0.1:8765/">http://127.0.0.1:8765/</a>. Очередь агенту, заметки и прогресс будут сохраняться в <code>data/</code>.
+      <li><b>Рекомендуется.</b> Запустите сервер в папке проекта и откройте <a href="http://127.0.0.1:8765/">http://127.0.0.1:8765/</a>. Очередь агенту, заметки и прогресс будут сохраняться в <code>local_state/</code>.
         <div class="cmd"><code>python3 scripts/study_server.py</code><button class="btn ghost" data-action="copy-cmd">${ic('copy')}<span>Копировать</span></button></div></li>
       <li><b>Без сервера.</b> Выберите файлы из папки <code>data/</code>: <code>all_questions.json</code>, <code>glossary_all.json</code>, <code>vocabulary_all.json</code>. Заметки и прогресс сохранятся в этом браузере.
         <div class="cmd"><button class="btn primary" data-action="pick-files">${ic('upload')}<span>Выбрать файлы данных</span></button><input type="file" id="fallback-files" accept="application/json,.json" multiple hidden><button class="btn ghost" data-action="retry-boot">${ic('refresh')}<span>Повторить загрузку</span></button></div></li>
@@ -1874,6 +2108,10 @@ function bootFromFiles(files) {
   Promise.all(picked.map(f => f.text().then(t => { want[f.name] = JSON.parse(t); }))).then(() => {
     const miss = ['all_questions.json', 'glossary_all.json', 'vocabulary_all.json'].filter(n => !want[n]);
     if (miss.length) { toast('Не хватает файлов: ' + miss.join(', '), { kind: 'bad' }); return; }
+    if (!Array.isArray(want['all_questions.json'].areas) || !Array.isArray(want['glossary_all.json'].terms) || !Array.isArray(want['vocabulary_all.json'].words)) {
+      toast('Некорректный формат JSON-файлов данных.', { kind: 'bad' });
+      return;
+    }
     document.body.classList.remove('no-data');
     start(bundleFromStatic(want['all_questions.json'], want['glossary_all.json'], want['vocabulary_all.json'], want['user_notes.json'], want['agent_inbox.json'], want['progress.json']), 'static');
   }).catch(() => toast('Не удалось прочитать файлы. Нужны JSON из папки data/.', { kind: 'bad' }));
@@ -1883,11 +2121,11 @@ function start(bundle, mode) {
   S.online = mode === 'server';
   initData(bundle);
   if (mode === 'server' && LS.get('progressDirty', false)) {
-    // The last save did not reach the server: merge the browser copy, newest answer wins.
+    // Merge local progress with server progress using per-question timestamps (including deletion tombstones).
     const local = LS.get('progress', null);
     if (local) {
-      for (const [k, v] of Object.entries(local.answered || {})) { const cur = S.progress.answered[k]; if (!cur || (v && v.t > (cur.t || 0))) S.progress.answered[k] = v; }
-      Object.assign(S.progress.marked, local.marked || {});
+      S.progress.answered = mergeProgressMaps(S.progress.answered, local.answered);
+      S.progress.marked = mergeProgressMaps(S.progress.marked, local.marked);
       recomputeStats();
       pushProgress();
     }
@@ -1898,6 +2136,8 @@ function start(bundle, mode) {
   if (r && (r.areaId === 'ALL' || S.areaById[r.areaId]) && VIEWS.some(v => v.id === r.view)) applyRoute({ areaId: r.areaId, subId: r.subId && S.subById[r.subId] ? r.subId : null, view: r.view });
   history.replaceState(null, '', hashOf());
   render();
+  syncInert();
+  window.addEventListener('resize', debounce(syncInert, 150));
   inboxReady = true;
   if (mode === 'server') {
     if (S.outbox.length) pollInbox();

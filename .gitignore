@@ -1,6 +1,7 @@
 .DS_Store
 *.tmp
 __pycache__/
+local_state/
 
 # Exclude raw scrape scripts and early snapshots containing eUprava session GUID
 scripts/fetch_all_questions.py
