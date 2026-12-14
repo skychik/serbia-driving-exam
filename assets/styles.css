@@ -341,7 +341,9 @@ button.crumb:hover { color: var(--accent); }
 .foot-note { margin-top: 14px; font-size: 12.5px; color: var(--muted); }
 
 /* ───────── terms ───────── */
-.term-list { display: grid; gap: 16px; }
+.term-list, .q-list, .inbox-list, .cheats { display: grid; grid-template-columns: minmax(0, 1fr); }
+.term-list { gap: 16px; }
+.card { min-width: 0; }
 .group-h { margin: 22px 0 0; font-size: 12px; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); display: flex; align-items: center; gap: 14px; }
 .group-h:first-child { margin-top: 0; }
 .group-h::after { content: ""; flex: 1; height: 1px; background: var(--line); }
@@ -479,8 +481,8 @@ a.rule:hover { border-color: var(--accent); color: var(--accent); }
 
 /* ───────── cheat sheets ───────── */
 .cheat-toc { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
-.cheats { display: grid; gap: 20px; }
-.cheat { padding: 24px 26px 22px; scroll-margin-top: calc(var(--top) + 64px); }
+.cheats { gap: 20px; }
+.cheat { padding: 24px 26px 22px; scroll-margin-top: calc(var(--top) + 64px); min-width: 0; }
 .cheat-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; gap: 16px; margin-bottom: 16px; }
 .cheat-no { font: 400 30px/1 var(--serif); color: var(--faint); font-variant-numeric: tabular-nums; padding-top: 2px; }
 .cheat-head h2 { font: 600 22px/1.25 var(--serif); letter-spacing: -.008em; text-wrap: balance; }
@@ -635,6 +637,13 @@ textarea::placeholder, .modal input::placeholder { color: var(--faint); }
   .cheat-head { grid-template-columns: auto minmax(0, 1fr); }
   .cheat-head .rule { grid-column: 1 / -1; justify-self: start; }
   .q-actions .btn span, .card-actions .btn.ghost span { font-size: 13.5px; }
+  .btn { white-space: normal; text-align: left; }
+  .helper { grid-template-columns: minmax(0, 1fr); }
+  .lb-bar { flex-wrap: nowrap; gap: 8px; padding: 10px 12px; }
+  .lb-bar .tag { margin-right: auto; }
+  .lb-bar .btn.ghost span { display: none; }
+  .lb-hint { display: none; }
+  .drawer-foot { padding: 10px 14px; gap: 6px; }
   .field { max-width: none; }
   .modal-body { grid-template-columns: 1fr; }
   .modal-body > .form-row.half { grid-column: 1 / -1; }
