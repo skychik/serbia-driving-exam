@@ -160,7 +160,7 @@ h1, h2, h3, h4, p { margin: 0; }
 
 /* ───────── layout ───────── */
 .layout { display: grid; grid-template-columns: var(--sbw) minmax(0, 1fr); align-items: start; }
-body.sb-collapsed .layout { grid-template-columns: 0 minmax(0, 1fr); }
+body.sb-collapsed .layout { grid-template-columns: minmax(0, 1fr); }
 body.sb-collapsed .sidebar { display: none; }
 body.no-data .layout { grid-template-columns: minmax(0, 1fr); }
 body.no-data .sidebar, body.no-data [data-action="toggle-sidebar"], body.no-data .search, body.no-data .inbox-btn, body.no-data #script-seg, body.no-data .status-pill { display: none; }

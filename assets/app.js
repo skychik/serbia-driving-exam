@@ -688,12 +688,21 @@ function contextHeader() {
   const crumbs = [`<button class="crumb" data-action="go-area" data-area="ALL">Все области</button>`];
   if (a) crumbs.push(`<button class="crumb" data-action="go-area" data-area="${a.id}">Область ${a.order} из 14</button>`);
   if (s) crumbs.push(`<span class="crumb cur">Подобласть ${s.no}</span>`);
-  // Official subarea names can be a paragraph long: "Title (long list of topics)".
+  // Official subarea names can be a paragraph long: "Title (long list)" or a long comma-separated list.
   const full = s ? s.name_cyr : a ? a.name_cyr : '';
-  const cut = full.indexOf('(');
-  const split = full.length > 80 && cut > 12;
-  const main = split ? full.slice(0, cut).trim() : full;
-  const desc = split ? full.slice(cut).trim().replace(/^\(/, '').replace(/\)$/, '') : '';
+  const cutParen = full.indexOf('(');
+  let main = full, desc = '';
+  if (full.length > 80 && cutParen > 12) {
+    main = full.slice(0, cutParen).trim();
+    desc = full.slice(cutParen).trim().replace(/^\(/, '').replace(/\)$/, '');
+  } else if (full.length > 140) {
+    const cutComma = full.indexOf(',', 45);
+    const cutAt = cutComma > 0 && cutComma < 120 ? cutComma : full.lastIndexOf(' ', 110);
+    if (cutAt > 20) {
+      main = full.slice(0, cutAt).trim() + '…';
+      desc = full;
+    }
+  }
   const title = a ? srH(main) : 'Все области экзамена';
   const lecture = !scopeQCount();
   const type = s ? 'subarea' : 'area', id = s ? s.id : a ? a.id : '';
@@ -1197,6 +1206,7 @@ function inboxView() {
       <div class="chips">${chip('pending', 'Ожидают ответа', p)}${chip('answered', 'С ответом', a)}${chip('all', 'Все', all)}</div>
       <span class="spacer"></span>
       <button class="btn primary" data-action="i-copy-all"${p ? '' : ' disabled'}>${ic('copy')}<span>Копировать все ожидающие для чата</span></button>
+      ${server ? '' : `<button class="btn" data-action="i-gh-all"${p ? '' : ' disabled'}>${ic('ext')}<span>В GitHub Issue</span></button>`}
       <button class="btn agent" data-action="ask" data-type="general" data-id="">${ic('plus')}<span>Общий вопрос</span></button>
       <button class="icon-btn" data-action="i-refresh" title="Обновить очередь" aria-label="Обновить очередь">${ic('refresh')}</button>
     </div>
@@ -1749,6 +1759,13 @@ function onClick(e) {
     case 'i-filter': S.iv.filter = d.f; renderMain(); break;
     case 'i-refresh': pollInbox(true); break;
     case 'i-copy-all': copyAllPending(); break;
+    case 'i-gh-all': {
+      const items = S.inbox.filter(i => !isAnswered(i));
+      if (!items.length) break;
+      const body = `Вопросы из тренажёра ПДД Сербии (${items.length}):\n\n` + items.map((i, k) => inboxItemText(i, k + 1)).join('\n\n');
+      openGithubIssue(`[Вопросы из сайта] ${items.length} ${plural(items.length, Q_WORDS)}`, body);
+      break;
+    }
     case 'i-copy': { const i = S.inbox.find(x => x.id === d.id); if (i) copyText('Уточнение по теории сербского экзамена ПДД (eUprava).\n\n' + inboxItemText(i) + '\n\nОтвечай по-русски, сербские слова давай кириллицей и латиницей.', 'Вопрос скопирован'); break; }
     case 'i-jump': { const i = S.inbox.find(x => x.id === d.id); if (i) jumpToItem(i); break; }
     case 'i-del': if (confirm('Удалить этот вопрос из очереди?')) deleteInbox(d.id).then(() => { softRender(); toast('Удалено из очереди'); }); break;
