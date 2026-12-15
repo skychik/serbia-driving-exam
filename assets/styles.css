@@ -233,6 +233,7 @@ body.no-data .sidebar, body.no-data [data-action="toggle-sidebar"], body.no-data
 .tag.lecture { height: 19px; font-size: 10.5px; letter-spacing: .03em; background: transparent; border: 1px dashed var(--line-2); color: var(--muted); }
 .tag.own { background: var(--accent-soft); color: var(--accent); }
 .tag.trap, .tag.cat-traps { background: var(--amber-soft); color: var(--amber); }
+.tag.cat-car { background: var(--ok-soft); color: var(--ok); }
 .tag.pts { background: var(--surface-2); border: 1px solid var(--line); }
 .tag.pts.p3 { background: var(--amber-soft); border-color: transparent; color: var(--amber); font-weight: 600; }
 .tag.need.multi { background: var(--accent-soft); color: var(--accent); font-weight: 600; }

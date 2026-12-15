@@ -143,8 +143,8 @@ const VIEWS = [
   { id: 'cheats', label: 'Шпаргалки', icon: 'bolt' },
   { id: 'inbox', label: 'Вопросы агенту', icon: 'chat' },
 ];
-const CAT_LABEL = { traps: 'Ловушки', verbs: 'Глаголы', nouns: 'Существительные', adj_adv: 'Прилагательные' };
-const CAT_TAG = { traps: 'ловушка', verbs: 'глагол', nouns: 'сущ.', adj_adv: 'прил. / нареч.' };
+const CAT_LABEL = { traps: 'Ловушки', verbs: 'Глаголы', nouns: 'Существительные', adj_adv: 'Прилагательные', car: 'Авто и дорога' };
+const CAT_TAG = { traps: 'ловушка', verbs: 'глагол', nouns: 'сущ.', adj_adv: 'прил. / нареч.', car: 'авто / дорога' };
 const TYPE_LABEL = { term: 'Термин', word: 'Слово', question: 'Вопрос билета', subarea: 'Подобласть', area: 'Область', general: 'Общий вопрос' };
 
 /* ───────────────────────── script helpers ───────────────────────── */
@@ -980,7 +980,7 @@ function wordRow(w, max) {
     </div>
     <div class="word-side">
       <div class="word-tags">
-        ${w.custom ? '<span class="tag own">своё</span>' : `<span class="freq" title="Встречается ${f} раз в текстах всех вопросов"><b>×${nf(f)}</b><i><u style="width:${pct}%"></u></i></span>`}
+        ${w.custom ? '<span class="tag own">своё</span>' : (f ? `<span class="freq" title="Встречается ${f} раз в текстах всех вопросов"><b>×${nf(f)}</b><i><u style="width:${pct}%"></u></i></span>` : '<span class="tag" title="Разговорное или практическое слово — в текстах билетов eUprava не встречается или используется официальный синоним">практика</span>')}
         <span class="tag cat-${esc(w.cat)}">${esc(CAT_TAG[w.cat] || w.cat || '')}</span>
       </div>
       <div class="row-actions">
