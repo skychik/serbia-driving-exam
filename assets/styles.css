@@ -594,8 +594,26 @@ textarea::placeholder, .modal input::placeholder { color: var(--faint); }
 /* ───────── signs catalog ───────── */
 .s-toolbar { row-gap: 10px; }
 .s-cats { flex-basis: 100%; }
-.sign-rule { display: flex; gap: 11px; align-items: flex-start; padding: 12px 16px; margin-bottom: 14px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); font-size: 14px; line-height: 1.55; color: var(--ink-2); }
-.sign-rule .ic { width: 18px; height: 18px; margin-top: 2px; color: var(--accent); flex-shrink: 0; }
+.sign-guide { margin-bottom: 16px; overflow: hidden; }
+.sign-guide-sum { display: flex; align-items: center; gap: 10px; padding: 12px 16px; cursor: pointer; list-style: none; user-select: none; background: var(--surface-2); font-size: 14.5px; color: var(--ink); }
+.sign-guide-sum::-webkit-details-marker { display: none; }
+.sign-guide-sum > .ic:first-child { width: 18px; height: 18px; color: var(--accent); flex-shrink: 0; }
+.sign-guide-title { font-weight: 600; flex: 1 1 auto; min-width: 0; }
+.sign-guide-sub { font-size: 12.5px; color: var(--muted); white-space: nowrap; }
+.sign-guide-chev { width: 16px; height: 16px; color: var(--muted); flex-shrink: 0; transition: transform .16s ease; }
+.sign-guide[open] .sign-guide-sum { border-bottom: 1px solid var(--line); }
+.sign-guide[open] .sign-guide-chev { transform: rotate(180deg); }
+.sign-guide-cols { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; padding: 14px 16px 16px; }
+.sg-col { display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 10px; min-width: 0; }
+.sg-rules { background: var(--surface-2); border: 1px solid var(--line); }
+.sg-traps { background: var(--amber-soft); border: 1px solid color-mix(in srgb, var(--amber) 24%, transparent); }
+.sg-col-h { display: flex; align-items: center; gap: 7px; font-size: 12.5px; font-weight: 700; letter-spacing: .03em; text-transform: uppercase; color: var(--ink-2); }
+.sg-traps .sg-col-h { color: var(--amber); }
+.sg-col-h .ic { width: 15px; height: 15px; flex-shrink: 0; }
+.sg-col ul { margin: 0; padding-left: 17px; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; line-height: 1.5; color: var(--ink-2); }
+.sg-traps ul { color: var(--ink); }
+.sign-usage { display: flex; gap: 7px; align-items: flex-start; padding: 8px 10px; border-radius: 9px; background: var(--surface-2); border: 1px solid var(--line); color: var(--ink-2); font-size: 12.8px; line-height: 1.48; }
+.sign-usage .ic { width: 15px; height: 15px; margin-top: 2px; color: var(--accent); flex-shrink: 0; }
 .signs-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(276px, 1fr)); gap: 14px; }
 .sign-card { display: flex; flex-direction: column; overflow: hidden; transition: border-color .15s, box-shadow .15s; min-width: 0; }
 .sign-card:hover { border-color: var(--line-2); }
@@ -690,6 +708,8 @@ textarea::placeholder, .modal input::placeholder { color: var(--faint); }
   .modal-body > .form-row.half { grid-column: 1 / -1; }
   .jump-n { margin-left: 0; }
   .signs-grid { grid-template-columns: minmax(0, 1fr); }
+  .sign-guide-cols { grid-template-columns: minmax(0, 1fr); padding: 12px; gap: 10px; }
+  .sign-guide-sub { display: none; }
 }
 @media (max-width: 600px) {
   .brand-text { display: none; }

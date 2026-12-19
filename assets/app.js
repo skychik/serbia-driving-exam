@@ -260,6 +260,7 @@ function initData(b) {
   const sg = b.signs || {};
   S.signs = sg.signs || [];
   S.signCats = sg.categories || [];
+  S.signGuide = sg.generalGuide || null;
   S.signById = new Map(S.signs.map(s => [s.id, s]));
   S.notes = Object.assign(emptyNotes(), b.notes || {});
   S.inbox = (b.inbox && b.inbox.items) || [];
@@ -1013,7 +1014,7 @@ function filteredSigns() {
     if (S.sv.cat !== 'all' && x.cat !== S.sv.cat) return false;
     if (S.sv.onlyTrap && !x.trap) return false;
     if (!s) return true;
-    return norm([x.title_ru, x.ru, x.cyr, x.lat, x.trap, x.subtag, String(x.qId)].join(' ')).includes(s);
+    return norm([x.title_ru, x.ru, x.cyr, x.lat, x.usage, x.trap, x.subtag, String(x.qId)].join(' ')).includes(s);
   });
   if (S.sv.mode === 'quiz' && Array.isArray(S.sv.order)) {
     const pos = new Map(S.sv.order.map((id, i) => [id, i]));
@@ -1056,6 +1057,26 @@ function signsView() {
     </div>
     <div id="s-body"></div>`;
 }
+function signGuideHtml(cat) {
+  const g = cat || S.signGuide;
+  if (!g) return '';
+  const rules = Array.isArray(g.rules) ? g.rules : (g.rule ? [g.rule] : []);
+  const traps = Array.isArray(g.traps) ? g.traps : [];
+  if (!rules.length && !traps.length) return '';
+  const isOpen = !!cat;
+  return `<details class="sign-guide card"${isOpen ? ' open' : ''}>
+    <summary class="sign-guide-sum">
+      ${ic('bulb')}
+      <span class="sign-guide-title">${esc(g.title || 'Особенности использования и ловушки')}</span>
+      <span class="sign-guide-sub">${rules.length ? `правила (${rules.length})` : ''}${rules.length && traps.length ? ' · ' : ''}${traps.length ? `ловушки (${traps.length})` : ''}</span>
+      ${ic('chevD', 'sign-guide-chev')}
+    </summary>
+    <div class="sign-guide-cols">
+      ${rules.length ? `<div class="sg-col sg-rules"><div class="sg-col-h">${ic('book')}<span>Особенности использования</span></div><ul>${rules.map(r => `<li>${inlineFmt(r)}</li>`).join('')}</ul></div>` : ''}
+      ${traps.length ? `<div class="sg-col sg-traps"><div class="sg-col-h">${ic('warn')}<span>Ловушки экзамена</span></div><ul>${traps.map(t => `<li>${inlineFmt(t)}</li>`).join('')}</ul></div>` : ''}
+    </div>
+  </details>`;
+}
 function fillSigns() {
   const body = $('#s-body'); if (!body) return;
   const tc = $('#s-trap-cnt');
@@ -1068,9 +1089,9 @@ function fillSigns() {
   }
   const cat = signCatOf(S.sv.cat);
   const quiz = S.sv.mode === 'quiz';
-  const rule = cat ? `<div class="sign-rule">${ic('bulb')}<div><b>${esc(cat.title)}.</b> ${inlineFmt(cat.rule)}</div></div>` : '';
+  const guide = signGuideHtml(cat);
   const quizBanner = quiz ? `<div class="how">${ic('eye')}<span>Режим самопроверки: сначала вспомните значение знака, затем нажмите <b>«Показать значение»</b>. Кнопка <code>qId</code> открывает официальный билет eUprava.</span></div>` : '';
-  body.innerHTML = `${rule}${quizBanner}
+  body.innerHTML = `${guide}${quizBanner}
     <div class="signs-grid">${list.map(signCard).join('')}</div>
     <p class="foot-note">Показано ${nf(list.length)} из ${nf(S.signs.length)} знаков · Официальные иллюстрации eUprava (Область 8 «Саобраћајна сигнализација»).</p>`;
 }
@@ -1097,7 +1118,8 @@ function signCard(s) {
         <h3 class="sign-title">${esc(s.title_ru)}</h3>
         <p class="sign-ru">${inlineFmt(s.ru)}</p>
         <div class="sign-sr sr" lang="${L()}">${esc(sr(s.cyr, s.lat))}</div>
-        ${s.trap ? `<div class="sign-trap">${ic('warn')}<span>${inlineFmt(s.trap)}</span></div>` : ''}
+        ${s.usage ? `<div class="sign-usage">${ic('bulb')}<span><b>Использование:</b> ${inlineFmt(s.usage)}</span></div>` : ''}
+        ${s.trap ? `<div class="sign-trap">${ic('warn')}<span><b>Ловушка:</b> ${inlineFmt(s.trap)}</span></div>` : ''}
         ${noteBlock('signs', s.id, 'sign', s.id)}${agentBlocks('sign', s.id)}
       ` : `
         <div class="sign-mask">
@@ -1604,7 +1626,8 @@ function ctxFor(type, id) {
   }
   if (type === 'sign') {
     const sg = findSign(id); if (!sg) return null;
-    return { type, id: sg.id, areaId: sg.areaId, subId: sg.subId, cyr: sg.cyr, lat: sg.lat, ru: sg.title_ru, extra: sg.ru, img: sg.img, qId: sg.qId, idLabel: 'qId ' + sg.qId,
+    const extra = [sg.ru, sg.usage ? `Использование: ${sg.usage}` : '', sg.trap ? `Ловушка: ${sg.trap}` : ''].filter(Boolean).join(' ');
+    return { type, id: sg.id, areaId: sg.areaId, subId: sg.subId, cyr: sg.cyr, lat: sg.lat, ru: sg.title_ru, extra, img: sg.img, qId: sg.qId, idLabel: 'qId ' + sg.qId,
       title: `Знак: ${sg.title_ru} (qId ${sg.qId})`, snippet: clip(`${sg.ru} · eUprava: ${sg.cyr}`, 420), bucket: 'signs', key: sg.id };
   }
   if (type === 'question') {
