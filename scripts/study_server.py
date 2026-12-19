@@ -33,6 +33,7 @@ ALLOWED_EXACT_FILES = {
     "/data/glossary_all.json": "data/glossary_all.json",
     "/data/vocabulary_all.json": "data/vocabulary_all.json",
     "/data/signs_all.json": "data/signs_all.json",
+    "/data/ru_translations.json": "data/ru_translations.json",
     "/data/taxonomy.json": "data/taxonomy.json",
 }
 ALLOWED_PREFIX_EXTS = {

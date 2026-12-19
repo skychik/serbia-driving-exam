@@ -110,6 +110,8 @@ const S = {
   online: false,
   script: LS.get('script', 'cyr'),
   theme: LS.get('theme', 'light'),
+  showRu: LS.get('showRu', false),
+  ruMap: null, ruPromise: null, ruGen: 0,
   areaId: 'ALL', subId: null, view: 'terms',
   areas: [], areaById: {}, subById: {}, totalQ: 0,
   terms: [], words: [], wordCats: [], signs: [], signCats: [], signById: new Map(),
@@ -162,6 +164,61 @@ const srMix = text => (isLat() ? toLatMixed(text) : String(text || ''));
 const srH = (cyr, lat, cls = '') => `<span class="sr${cls ? ' ' + cls : ''}" lang="${L()}">${esc(sr(cyr, lat))}</span>`;
 const srStressed = x => (isLat() ? toLat(x.lat_stressed || x.cyr_stressed || x.lat || x.cyr || '') : (x.cyr_stressed || x.cyr || x.lat || ''));
 const srAltStressed = x => (isLat() ? (x.cyr_stressed || x.cyr || '') : toLat(x.lat_stressed || x.cyr_stressed || x.lat || x.cyr || ''));
+const ruKey = s => String(s || '').replace(/\s+/g, ' ').trim();
+const ruLookup = s => {
+  if (!S.ruMap) return '';
+  const k = ruKey(s);
+  return k ? (S.ruMap[k] || '') : '';
+};
+function ruOf(s) {
+  if (!S.showRu || !S.ruMap) return '';
+  const raw = ruKey(s);
+  const tr = ruLookup(raw);
+  if (!tr) return '';
+  if (ruKey(sr(raw)).toLowerCase() === tr.toLowerCase()) return '';
+  return tr;
+}
+function ensureRu() {
+  if (S.ruMap) return Promise.resolve(S.ruMap);
+  if (location.protocol === 'file:') return Promise.resolve(null);
+  if (!S.ruPromise) {
+    S.ruPromise = API.get('data/ru_translations.json').then(m => {
+      if (m && typeof m === 'object' && !Array.isArray(m)) {
+        S.ruMap = m;
+        S.ruGen = (S.ruGen || 0) + 1;
+        if (S.showRu && S.mode !== 'boot') { softRender(); if (D.open) renderDrawer(); }
+      }
+      return S.ruMap;
+    }).catch(() => { S.ruPromise = null; return null; });
+  }
+  return S.ruPromise;
+}
+function toggleRu(srcEl) {
+  const qCard = srcEl && srcEl.closest ? srcEl.closest('.card.q') : null;
+  const anchorId = qCard ? qCard.id : null;
+  const beforeTop = qCard ? qCard.getBoundingClientRect().top : null;
+  const fromCardBtn = !!(qCard && srcEl.dataset && srcEl.dataset.action === 'toggle-ru');
+  S.showRu = !S.showRu;
+  LS.set('showRu', S.showRu);
+  if (S.showRu && !S.ruMap) {
+    ensureRu().then(m => {
+      if (!m && S.showRu) toast('Словарь переводов не загружен (data/ru_translations.json)', { kind: 'bad' });
+    });
+  }
+  softRender();
+  if (D.open) renderDrawer();
+  if (anchorId && beforeTop != null) {
+    const fresh = document.getElementById(anchorId);
+    if (fresh) {
+      const delta = fresh.getBoundingClientRect().top - beforeTop;
+      if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+      if (fromCardBtn) {
+        const btn = fresh.querySelector('[data-action="toggle-ru"]');
+        if (btn) btn.focus({ preventScroll: true });
+      }
+    }
+  }
+}
 const GH_REPO = 'skychik/serbia-driving-exam';
 function fullImgUrl(rel) {
   if (!rel) return '';
@@ -725,6 +782,12 @@ function refreshTopbar() {
   document.documentElement.dataset.theme = S.theme;
   document.documentElement.dataset.script = S.script;
   $$('#script-seg button').forEach(b => { const on = b.dataset.script === S.script; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+  const br = $('#btn-ru');
+  if (br) {
+    br.classList.toggle('on', S.showRu);
+    br.setAttribute('aria-pressed', String(S.showRu));
+    br.title = S.showRu ? 'Скрыть перевод на русский (T)' : 'Показать перевод на русский (T)';
+  }
   const pill = $('#status-pill');
   if (pill) {
     const on = S.mode === 'server' && S.online;
@@ -770,12 +833,12 @@ function renderSidebar() {
 function areaItem(a) {
   const st = S.stats.area[a.id] || { done: 0, ok: 0 };
   const open = S.expanded.has(a.id), active = S.areaId === a.id, lecture = !a.questionCount;
-  const name = sr(a.name_cyr);
+  const name = sr(a.name_cyr), nameRu = ruOf(a.name_cyr);
   return `<div class="area${active ? ' active' : ''}${active && !S.subId ? ' exact' : ''}${open ? ' open' : ''}${lecture ? ' lecture' : ''}">
     <div class="area-row">
-      <button class="area-btn" data-action="go-area" data-area="${a.id}" title="${esc(name)}">
+      <button class="area-btn" data-action="go-area" data-area="${a.id}" title="${esc(nameRu ? name + ' — ' + nameRu : name)}">
         <span class="area-num">${String(a.order).padStart(2, '0')}</span>
-        <span class="area-name sr" lang="${L()}">${esc(name)}</span>
+        <span class="area-names"><span class="area-name sr" lang="${L()}">${esc(name)}</span>${nameRu ? `<span class="tr-ru sb-ru">${esc(nameRu)}</span>` : ''}</span>
         ${lecture ? '<span class="tag lecture" title="В eUprava нет вопросов по этой области — только лекционный материал">лекция</span>' : `<span class="count">${nf(a.questionCount)}</span>`}
       </button>
       <button class="area-toggle" data-action="toggle-area" data-area="${a.id}" aria-expanded="${open}" aria-label="${open ? 'Свернуть' : 'Показать'} подобласти (${a.subcategories.length})">${ic('chevR')}</button>
@@ -787,11 +850,11 @@ function areaItem(a) {
 function subItem(s) {
   const st = S.stats.sub[s.id] || { done: 0, ok: 0 };
   const lecture = !s.questionCount, active = S.subId === s.id;
-  const name = sr(s.name_cyr);
+  const name = sr(s.name_cyr), nameRu = ruOf(s.name_cyr);
   const full = lecture ? '' : (st.done >= s.questionCount ? ' full' : '');
-  return `<li><button class="sub${active ? ' active' : ''}${lecture ? ' lecture' : ''}" data-action="go-sub" data-area="${s.areaId}" data-sub="${s.id}" title="${esc(name)}">
+  return `<li><button class="sub${active ? ' active' : ''}${lecture ? ' lecture' : ''}" data-action="go-sub" data-area="${s.areaId}" data-sub="${s.id}" title="${esc(nameRu ? name + ' — ' + nameRu : name)}">
     <span class="sub-no">${s.no}</span>
-    <span class="sub-name sr" lang="${L()}">${esc(name)}</span>
+    <span class="sub-names"><span class="sub-name sr" lang="${L()}">${esc(name)}</span>${nameRu ? `<span class="tr-ru sb-ru">${esc(nameRu)}</span>` : ''}</span>
     ${lecture ? '<span class="tag lecture" title="В eUprava нет вопросов по этой теме — только лекционный материал">лекция</span>' : `<span class="count${full}">${st.done ? st.done + '/' : ''}${s.questionCount}</span>`}
   </button></li>`;
 }
@@ -837,6 +900,7 @@ function contextHeader() {
     }
   }
   const title = a ? srH(main) : 'Все области экзамена';
+  const fullRu = a ? ruOf(full) : '';
   const lecture = !scopeQCount();
   const type = s ? 'subarea' : 'area', id = s ? s.id : a ? a.id : '';
   const nkey = s ? 's' + s.id : a ? 'a' + a.id : '';
@@ -845,6 +909,7 @@ function contextHeader() {
     <nav class="crumbs" aria-label="Путь">${crumbs.join(`<span class="crumb-sep">${ic('chevR')}</span>`)}</nav>
     <div class="ctx-row"><h1 class="ctx-title${a ? '' : ' ru'}${main.length > 64 ? ' long' : ''}">${title}</h1>${actions}</div>
     ${desc ? `<button class="ctx-desc sr" lang="${L()}" data-action="toggle-desc" title="Показать или свернуть полное название">${esc(sr(desc))}</button>` : ''}
+    ${fullRu ? `<p class="tr-ru ctx-title-ru">${esc(fullRu)}</p>` : ''}
     <div id="scope-stats">${scopeStatsHtml()}</div>
     ${lecture ? `<div class="lecture-note">${ic('book')}<span><b>Лекционная тема.</b> В официальной базе eUprava по ней 0 экзаменационных вопросов. Термины и слова остаются полезными, а билеты ищите в соседних темах.</span></div>` : ''}
     ${a ? noteBlock('subareas', nkey, type, id) + agentBlocks(type, id) : ''}
@@ -1165,7 +1230,12 @@ const qPass = {
   img: q => !!q.imageUrl,
   p3: q => q.Points === 3,
 };
-const qBlob = q => (q._n = q._n || norm(q.Text + ' ' + q.Choices.map(c => c.Text).join(' ') + ' ' + q.qId));
+const qBlob = q => {
+  if (q._n && q._nGen === S.ruGen) return q._n;
+  const ruParts = S.ruMap ? [ruLookup(q.Text), ...q.Choices.map(c => ruLookup(c.Text))] : [];
+  q._nGen = S.ruGen;
+  return (q._n = norm(q.Text + ' ' + q.Choices.map(c => c.Text).join(' ') + ' ' + ruParts.join(' ') + ' ' + q.qId));
+};
 function questionsView() {
   if (!scopeQCount()) {
     const a = curArea();
@@ -1257,7 +1327,7 @@ function focusHtml() {
     <div id="q-focus">${questionHtml(QV.byId.get(QV.ids[QV.idx]), QV.idx + 1, n, true)}</div>
     <div class="q-nav">
       <button class="btn" data-action="q-prev"${QV.idx === 0 ? ' disabled' : ''}>${ic('arrowL')}<span>Предыдущий</span></button>
-      <span class="kbd-hint"><kbd>←</kbd><kbd>→</kbd> листать · <kbd>1</kbd>–<kbd>6</kbd> выбрать · <kbd>Enter</kbd> проверить и дальше · <kbd>B</kbd> закладка</span>
+      <span class="kbd-hint"><kbd>←</kbd><kbd>→</kbd> листать · <kbd>1</kbd>–<kbd>6</kbd> выбрать · <kbd>Enter</kbd> проверить и дальше · <kbd>B</kbd> закладка · <kbd>T</kbd> перевод</span>
       <button class="btn" data-action="q-next"${QV.idx >= n - 1 ? ' disabled' : ''}><span>Следующий</span>${ic('arrowR')}</button>
     </div>`;
 }
@@ -1287,8 +1357,11 @@ function questionHtml(q, num, total, focus) {
   const sel = r ? new Set(r.sel || []) : draft;
   const sub = S.subById[q.subId];
   const showSub = !S.subId && sub;
+  const subRu = showSub ? ruOf(sub.name_cyr) : '';
+  const qRu = ruOf(q.Text);
   const choices = q.Choices.map((c, i) => {
     const on = sel.has(c.paId);
+    const cRu = ruOf(c.Text);
     let cls = 'choice', mark = '';
     if (r) {
       if (on && c.isCorrect) { cls += ' is-right'; mark = ic('check'); }
@@ -1297,7 +1370,7 @@ function questionHtml(q, num, total, focus) {
       else cls += ' is-dim';
     } else if (on) cls += ' on';
     return `<li><button class="${cls}" data-action="q-choose" data-qid="${q.qId}" data-pa="${c.paId}" aria-pressed="${on}"${r ? ' disabled' : ''}>
-      <span class="choice-key">${i + 1}</span><span class="choice-text sr" lang="${L()}">${esc(sr(c.Text, c.Text_lat).trim())}</span><span class="choice-mark">${mark}</span></button></li>`;
+      <span class="choice-key">${i + 1}</span><span class="choice-col"><span class="choice-text sr" lang="${L()}">${esc(sr(c.Text, c.Text_lat).trim())}</span>${cRu ? `<span class="tr-ru choice-ru">${esc(cRu)}</span>` : ''}</span><span class="choice-mark">${mark}</span></button></li>`;
   }).join('');
   let result = '';
   if (r) {
@@ -1315,11 +1388,17 @@ function questionHtml(q, num, total, focus) {
         <span class="tag pts p${q.Points}">${q.Points} ${plural(q.Points, PT_WORDS)}</span>
         <span class="tag need${need > 1 ? ' multi' : ''}">${need === 1 ? 'один ответ' : `выберите ${need} ${plural(need, ['ответ', 'ответа', 'ответов'])}`}</span>
       </div>
-      <button class="icon-btn bookmark${marked ? ' on' : ''}" data-action="q-mark" data-qid="${q.qId}" aria-pressed="${marked}" title="${marked ? 'Убрать закладку' : 'В закладки'} (B)" aria-label="Закладка">${ic('bookmark', marked ? 'fill' : '')}</button>
+      <div class="q-head-actions">
+        <button class="ru-btn sm${S.showRu ? ' on' : ''}" data-action="toggle-ru" aria-pressed="${S.showRu}" title="${S.showRu ? 'Скрыть перевод на русский (T)' : 'Показать перевод на русский (T)'}">РУ</button>
+        <button class="icon-btn bookmark${marked ? ' on' : ''}" data-action="q-mark" data-qid="${q.qId}" aria-pressed="${marked}" title="${marked ? 'Убрать закладку' : 'В закладки'} (B)" aria-label="Закладка">${ic('bookmark', marked ? 'fill' : '')}</button>
+      </div>
     </header>
-    ${showSub ? `<button class="q-sub" data-action="go-sub" data-area="${sub.areaId}" data-sub="${sub.id}" data-view="questions"><span class="mono">${sub.no}</span><span class="sr" lang="${L()}">${esc(clip(sr(sub.name_cyr), 90))}</span></button>` : ''}
+    ${showSub ? `<button class="q-sub" data-action="go-sub" data-area="${sub.areaId}" data-sub="${sub.id}" data-view="questions"><span class="mono">${sub.no}</span><span class="q-sub-col"><span class="sr" lang="${L()}">${esc(clip(sr(sub.name_cyr), 90))}</span>${subRu ? `<span class="tr-ru q-sub-ru">${esc(clip(subRu, 110))}</span>` : ''}</span></button>` : ''}
     <div class="q-body${q.imageUrl ? ' has-img' : ''}">
-    <h2 class="q-text sr" lang="${L()}">${esc(sr(q.Text, q.Text_lat).trim())}</h2>
+    <div class="q-text-wrap">
+      <h2 class="q-text sr" lang="${L()}">${esc(sr(q.Text, q.Text_lat).trim())}</h2>
+      ${qRu ? `<p class="tr-ru q-text-ru">${esc(qRu)}</p>` : ''}
+    </div>
     ${q.imageUrl ? `<figure class="q-fig"><button class="q-img-btn" data-action="zoom" data-src="${esc(q.imageUrl)}" data-qid="${q.qId}" title="Увеличить"><img class="q-image" src="${esc(q.imageUrl)}" alt="Иллюстрация eUprava к вопросу ${q.qId}" loading="lazy" referrerpolicy="no-referrer"></button><figcaption>Официальная иллюстрация eUprava · нажмите, чтобы увеличить</figcaption></figure>` : ''}
     <ol class="choices">${choices}</ol>
     ${result}
@@ -1504,10 +1583,12 @@ function inboxView() {
 /* Title and snippet of a queued item. Only the Serbian part follows the script switch. */
 function inboxContext(i) {
   const srSpan = (cyr, lat) => `<span class="sr" lang="${L()}">${esc(sr(cyr, lat))}</span>`;
-  let title = esc(i.contextTitle || ''), snip = esc(clip(i.contextSnippet, 260)), srSnip = false;
+  let title = esc(i.contextTitle || ''), snip = esc(clip(i.contextSnippet, 260)), srSnip = false, trRu = '';
   if (i.targetType === 'question') {
     title = `Вопрос qId ${esc(i.targetId)}`;
-    snip = esc(srMix(String(i.contextSnippet || '').split(/\n\[[ ✓]\]/)[0].trim().slice(0, 500)));   // question text only, no answer key
+    const qRaw = String(i.contextSnippet || '').split(/\n\[[ ✓]\]/)[0].trim();
+    snip = esc(srMix(qRaw.slice(0, 500)));   // question text only, no answer key
+    trRu = ruOf(qRaw);
     srSnip = true;
   } else if (i.targetType === 'term') {
     const t = findTerm(i.targetId);
@@ -1521,11 +1602,13 @@ function inboxContext(i) {
   } else if (i.targetType === 'subarea' && S.subById[i.targetId]) {
     const x = S.subById[i.targetId];
     title = `Подобласть ${x.no}: ${srSpan(clip(x.name_cyr, 150))}`;
+    trRu = ruOf(x.name_cyr);
   } else if (i.targetType === 'area' && S.areaById[i.targetId]) {
     const x = S.areaById[i.targetId];
     title = `Область ${x.order}: ${srSpan(x.name_cyr)}`;
+    trRu = ruOf(x.name_cyr);
   }
-  return `${title ? `<div class="inbox-ctx">${title}</div>` : ''}${snip ? `<div class="inbox-snip${srSnip ? ' sr' : ''}"${srSnip ? ` lang="${L()}"` : ''}>${snip}</div>` : ''}`;
+  return `${title ? `<div class="inbox-ctx">${title}</div>` : ''}${snip ? `<div class="inbox-snip${srSnip ? ' sr' : ''}"${srSnip ? ` lang="${L()}"` : ''}>${snip}</div>` : ''}${trRu ? `<div class="tr-ru ctx-ru">${esc(trRu)}</div>` : ''}`;
 }
 function inboxCard(i) {
   const done = isAnswered(i);
@@ -1690,8 +1773,13 @@ function ctxCard(c) {
   let body = '';
   if (c.type === 'question') {
     const shown = !!ansOf(c.q.qId);   // no spoilers before the user has answered
+    const qRu = ruOf(c.q.Text);
     body = `<div class="ctx-sr sr" lang="${L()}">${esc(sr(c.q.Text, c.q.Text_lat).trim())}</div>
-      <ol class="ctx-choices">${c.q.Choices.map(ch => `<li class="${shown && ch.isCorrect ? 'ok' : ''}"><span class="sr" lang="${L()}">${esc(sr(ch.Text, ch.Text_lat).trim())}</span>${shown && ch.isCorrect ? ic('check') : ''}</li>`).join('')}</ol>
+      ${qRu ? `<div class="tr-ru ctx-ru">${esc(qRu)}</div>` : ''}
+      <ol class="ctx-choices">${c.q.Choices.map(ch => {
+        const cRu = ruOf(ch.Text);
+        return `<li class="${shown && ch.isCorrect ? 'ok' : ''}"><span class="sr" lang="${L()}">${esc(sr(ch.Text, ch.Text_lat).trim())}</span>${shown && ch.isCorrect ? ic('check') : ''}${cRu ? `<div class="tr-ru ctx-choice-ru">${esc(cRu)}</div>` : ''}</li>`;
+      }).join('')}</ol>
       ${shown ? '' : '<div class="ctx-extra">Верный ответ скрыт, пока вы не ответили. Агент получит его вместе с вопросом.</div>'}`;
   } else if (c.type === 'sign') {
     body = `${c.img ? `<div class="ctx-sign-wrap"><img class="ctx-sign-thumb" src="${esc(c.img)}" alt="${esc(c.ru || '')}"></div>` : ''}
@@ -1699,7 +1787,9 @@ function ctxCard(c) {
       <div class="ctx-alt"><span class="sr" lang="${L()}">${esc(sr(c.cyr, c.lat))}</span></div>
       ${c.extra ? `<div class="ctx-extra">${esc(clip(c.extra, 240))}</div>` : ''}`;
   } else if (c.cyr) {
+    const cRu = (c.type === 'area' || c.type === 'subarea') ? ruOf(c.cyr) : '';
     body = `<div class="ctx-sr sr" lang="${L()}">${esc(sr(c.cyr, c.lat))}</div>
+      ${cRu ? `<div class="tr-ru ctx-ru">${esc(cRu)}</div>` : ''}
       ${c.type === 'term' || c.type === 'word' ? `<div class="ctx-alt"><span class="sr alt" lang="${Lalt()}">${esc(srAlt(c.cyr, c.lat))}</span>${c.ru ? ` — ${esc(c.ru)}` : ''}</div>` : ''}
       ${c.extra ? `<div class="ctx-extra">${esc(clip(c.extra, 240))}</div>` : ''}`;
   } else body = `<div class="ctx-extra">Вопрос без привязки к карточке. Опишите, что нужно разобрать.</div>`;
@@ -2046,8 +2136,12 @@ function runSearch() {
   const groups = [];
   const subs = [];
   S.areas.forEach(a => {
-    if (norm(a.name_cyr).includes(s)) subs.push({ a: 'go-area', d: { area: a.id }, main: sr(a.name_cyr), side: `Область ${a.order}`, n: a.questionCount });
-    a.subcategories.forEach(x => { if (norm(x.name_cyr).includes(s)) subs.push({ a: 'go-sub', d: { area: a.id, sub: x.id }, main: sr(x.name_cyr), side: `Подобласть ${x.no}`, n: x.questionCount }); });
+    const aRu = ruLookup(a.name_cyr);
+    if (norm(a.name_cyr + ' ' + aRu).includes(s)) subs.push({ a: 'go-area', d: { area: a.id }, main: sr(a.name_cyr), side: (S.showRu && aRu) ? clip(aRu, 46) : `Область ${a.order}`, n: a.questionCount });
+    a.subcategories.forEach(x => {
+      const xRu = ruLookup(x.name_cyr);
+      if (norm(x.name_cyr + ' ' + xRu).includes(s)) subs.push({ a: 'go-sub', d: { area: a.id, sub: x.id }, main: sr(x.name_cyr), side: (S.showRu && xRu) ? clip(xRu, 46) : `Подобласть ${x.no}`, n: x.questionCount });
+    });
   });
   if (subs.length) groups.push({ title: 'Области и подобласти', total: subs.length, items: subs.slice(0, 5) });
   const terms = S.allTerms.filter(t => norm([t.cyr, t.lat, t.ru].join(' ')).includes(s));
@@ -2112,6 +2206,7 @@ function onClick(e) {
     case 'close-sidebar': document.body.classList.remove('sb-open'); syncInert(); break;
     case 'home': e.preventDefault(); go({ areaId: 'ALL', view: 'terms' }); break;
     case 'set-script': S.script = d.script; LS.set('script', S.script); softRender(); if (D.open) renderDrawer(); break;
+    case 'toggle-ru': toggleRu(el); break;
     case 'toggle-theme': S.theme = S.theme === 'dark' ? 'light' : 'dark'; LS.set('theme', S.theme); refreshTopbar(); break;
     case 'open-inbox': S.iv.filter = pendingCount() || !answeredCount() ? 'pending' : 'answered'; go({ view: 'inbox' }); break;
     case 'go-area': go({ areaId: d.area, view: d.view || (S.view === 'inbox' || S.view === 'cheats' || S.view === 'signs' ? 'terms' : S.view) }); break;
@@ -2296,6 +2391,7 @@ function onKey(e) {
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (D.open || $('#modal') || $('#lightbox-root').firstChild || document.body.classList.contains('sb-open')) return;
   if (e.key === '/') { e.preventDefault(); $('#gsearch-input').focus(); return; }
+  if (e.key === 't' || e.key === 'T' || e.key === 'е' || e.key === 'Е') { e.preventDefault(); toggleRu(); return; }
   if (S.view !== 'questions' || QV.mode !== 'focus' || !QV.all || !QV.ids.length || QV.key !== scopeKey() || !$('#q-focus .card.q')) return;
   const qId = QV.ids[QV.idx], q = QV.byId.get(qId);
   if (e.key === 'ArrowRight') { e.preventDefault(); gotoIdx(QV.idx + 1); }
@@ -2321,14 +2417,14 @@ function fallbackScreen(detail) {
     <ol class="fallback-steps">
       <li><b>Рекомендуется.</b> Запустите сервер в папке проекта и откройте <a href="http://127.0.0.1:8765/">http://127.0.0.1:8765/</a>. Очередь агенту, заметки и прогресс будут сохраняться в <code>local_state/</code>.
         <div class="cmd"><code>python3 scripts/study_server.py</code><button class="btn ghost" data-action="copy-cmd">${ic('copy')}<span>Копировать</span></button></div></li>
-      <li><b>Без сервера.</b> Выберите файлы из папки <code>data/</code>: <code>all_questions.json</code>, <code>glossary_all.json</code>, <code>vocabulary_all.json</code> (и опционально <code>signs_all.json</code> для раздела «Знаки»). Заметки и прогресс сохранятся в этом браузере.
+      <li><b>Без сервера.</b> Выберите файлы из папки <code>data/</code>: <code>all_questions.json</code>, <code>glossary_all.json</code>, <code>vocabulary_all.json</code> (и опционально <code>signs_all.json</code>, <code>ru_translations.json</code>). Заметки и прогресс сохранятся в этом браузере.
         <div class="cmd"><button class="btn primary" data-action="pick-files">${ic('upload')}<span>Выбрать файлы данных</span></button><input type="file" id="fallback-files" accept="application/json,.json" multiple hidden><button class="btn ghost" data-action="retry-boot">${ic('refresh')}<span>Повторить загрузку</span></button></div></li>
     </ol>
     ${detail ? `<p class="fallback-err">${esc(detail)}</p>` : ''}
   </div></div>`;
 }
 function bootFromFiles(files) {
-  const want = { 'all_questions.json': null, 'glossary_all.json': null, 'vocabulary_all.json': null, 'signs_all.json': null, 'user_notes.json': null, 'agent_inbox.json': null, 'progress.json': null };
+  const want = { 'all_questions.json': null, 'glossary_all.json': null, 'vocabulary_all.json': null, 'signs_all.json': null, 'ru_translations.json': null, 'user_notes.json': null, 'agent_inbox.json': null, 'progress.json': null };
   const picked = Array.from(files).filter(f => f.name in want);
   Promise.all(picked.map(f => f.text().then(t => { want[f.name] = JSON.parse(t); }))).then(() => {
     const miss = ['all_questions.json', 'glossary_all.json', 'vocabulary_all.json'].filter(n => !want[n]);
@@ -2336,6 +2432,10 @@ function bootFromFiles(files) {
     if (!Array.isArray(want['all_questions.json'].areas) || !Array.isArray(want['glossary_all.json'].terms) || !Array.isArray(want['vocabulary_all.json'].words)) {
       toast('Некорректный формат JSON-файлов данных.', { kind: 'bad' });
       return;
+    }
+    if (want['ru_translations.json'] && typeof want['ru_translations.json'] === 'object' && !Array.isArray(want['ru_translations.json'])) {
+      S.ruMap = want['ru_translations.json'];
+      S.ruGen = (S.ruGen || 0) + 1;
     }
     document.body.classList.remove('no-data');
     start(bundleFromStatic(want['all_questions.json'], want['glossary_all.json'], want['vocabulary_all.json'], want['user_notes.json'], want['agent_inbox.json'], want['progress.json'], want['signs_all.json']), 'static');
@@ -2345,6 +2445,7 @@ function start(bundle, mode) {
   S.mode = mode;
   S.online = mode === 'server';
   initData(bundle);
+  ensureRu();
   if (mode === 'server' && LS.get('progressDirty', false)) {
     // Merge local progress with server progress using per-question timestamps (including deletion tombstones).
     const local = LS.get('progress', null);
