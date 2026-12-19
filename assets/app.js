@@ -97,11 +97,14 @@ const ICON = {
   send: '<path d="M21 3 10 14M21 3l-7 18-4-7-7-4 18-7z"/>',
   sound: '<path d="M4 10v4h3l5 4V6l-5 4H4z"/><path d="M16 9.500a4 4 0 0 1 0 5M18.500 7a8 8 0 0 1 0 10"/>',
   scale: '<path d="M12 4v16M7 20h10M5 8h14M5 8l-2.500 6a3 3 0 0 0 5 0L5 8zM19 8l-2.500 6a3 3 0 0 0 5 0L19 8z"/>',
+  sign: '<path d="M12 3 21 12l-9 9-9-9 9-9z"/><path d="M12 8.5v4.5M12 16v.5"/>',
+  eye: '<path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.5"/>',
+  shuffle: '<path d="M16 4h4v4M4 20 20 4M20 16v4h-4M15 15l5 5M4 4l5 5"/>',
 };
 const ic = (n, cls = '') => `<svg class="ic${cls ? ' ' + cls : ''}" viewBox="0 0 24 24" aria-hidden="true">${ICON[n] || ''}</svg>`;
 
 /* ───────────────────────── state ───────────────────────── */
-const emptyNotes = () => ({ terms: {}, words: {}, questions: {}, subareas: {}, customTerms: [], customWords: [] });
+const emptyNotes = () => ({ terms: {}, words: {}, questions: {}, subareas: {}, signs: {}, customTerms: [], customWords: [] });
 const S = {
   mode: 'boot',           // 'server' | 'static'
   online: false,
@@ -109,7 +112,7 @@ const S = {
   theme: LS.get('theme', 'light'),
   areaId: 'ALL', subId: null, view: 'terms',
   areas: [], areaById: {}, subById: {}, totalQ: 0,
-  terms: [], words: [], wordCats: [],
+  terms: [], words: [], wordCats: [], signs: [], signCats: [], signById: new Map(),
   lawUrl: 'https://www.paragraf.rs/propisi/zakon_o_bezbednosti_saobracaja_na_putevima.html',
   notes: emptyNotes(), inbox: [],
   progress: { answered: {}, marked: {} },
@@ -120,6 +123,7 @@ const S = {
   seen: new Set(LS.get('seenAnswers', [])),
   tv: { search: '', filter: 'all' },
   wv: { search: '', cat: 'all', sort: 'freq' },
+  sv: { search: '', cat: 'all', mode: 'catalog', onlyTrap: false, revealed: new Set(), order: null },
   iv: { filter: 'pending' },
 };
 const PAGE = 25;
@@ -139,13 +143,14 @@ const PRESETS = [
 const VIEWS = [
   { id: 'terms', label: 'Термины', icon: 'book' },
   { id: 'words', label: 'Словарь слов', icon: 'words' },
+  { id: 'signs', label: 'Знаки', icon: 'sign' },
   { id: 'questions', label: 'Билеты eUprava', icon: 'exam' },
   { id: 'cheats', label: 'Шпаргалки', icon: 'bolt' },
   { id: 'inbox', label: 'Вопросы агенту', icon: 'chat' },
 ];
 const CAT_LABEL = { traps: 'Ловушки', verbs: 'Глаголы', nouns: 'Существительные', adj_adv: 'Прилагательные', car: 'Авто и дорога' };
 const CAT_TAG = { traps: 'ловушка', verbs: 'глагол', nouns: 'сущ.', adj_adv: 'прил. / нареч.', car: 'авто / дорога' };
-const TYPE_LABEL = { term: 'Термин', word: 'Слово', question: 'Вопрос билета', subarea: 'Подобласть', area: 'Область', general: 'Общий вопрос' };
+const TYPE_LABEL = { term: 'Термин', word: 'Слово', sign: 'Дорожный знак', question: 'Вопрос билета', subarea: 'Подобласть', area: 'Область', general: 'Общий вопрос' };
 
 /* ───────────────────────── script helpers ───────────────────────── */
 const isLat = () => S.script === 'lat';
@@ -252,6 +257,10 @@ function initData(b) {
   const v = b.vocab || {};
   S.words = v.words || [];
   S.wordCats = v.categories || [];
+  const sg = b.signs || {};
+  S.signs = sg.signs || [];
+  S.signCats = sg.categories || [];
+  S.signById = new Map(S.signs.map(s => [s.id, s]));
   S.notes = Object.assign(emptyNotes(), b.notes || {});
   S.inbox = (b.inbox && b.inbox.items) || [];
   const p = b.progress || {};
@@ -271,7 +280,7 @@ function metaFromFull(full) {
     subcategories: a.subcategories.map(s => ({ id: s.id, name_cyr: s.name_cyr, questionCount: s.questionCount, note: s.note || '' })),
   }));
 }
-function bundleFromStatic(full, glossary, vocab, notes, inbox, progress) {
+function bundleFromStatic(full, glossary, vocab, notes, inbox, progress, signs) {
   setAllQuestions(flattenQuestions(full));
   const localInbox = LS.get('inbox', []);
   const fileItems = (inbox && inbox.items) || [];
@@ -280,6 +289,7 @@ function bundleFromStatic(full, glossary, vocab, notes, inbox, progress) {
   const localProgress = LS.get('progress', null);
   return {
     areas: metaFromFull(full), glossary, vocab,
+    signs: signs || { categories: [], signs: [] },
     notes: localNotes || notes || emptyNotes(),
     inbox: { items: localInbox.concat(fileItems.filter(i => !ids.has(i.id))) },
     progress: localProgress || progress || {},
@@ -287,11 +297,11 @@ function bundleFromStatic(full, glossary, vocab, notes, inbox, progress) {
 }
 async function loadStatic() {
   const opt = p => API.get(p).catch(() => null);
-  const [full, glossary, vocab, notes, inbox, progress] = await Promise.all([
+  const [full, glossary, vocab, signs, notes, inbox, progress] = await Promise.all([
     API.get('data/all_questions.json'), API.get('data/glossary_all.json'), API.get('data/vocabulary_all.json'),
-    opt('data/user_notes.json'), opt('data/agent_inbox.json'), opt('data/progress.json'),
+    opt('data/signs_all.json'), opt('data/user_notes.json'), opt('data/agent_inbox.json'), opt('data/progress.json'),
   ]);
-  return bundleFromStatic(full, glossary, vocab, notes, inbox, progress);
+  return bundleFromStatic(full, glossary, vocab, notes, inbox, progress, signs);
 }
 function setAllQuestions(list) {
   S.allQ = list;
@@ -563,6 +573,7 @@ function scopeWords() {
 }
 const findTerm = id => S.allTerms.find(t => t.id === id);
 const findWord = key => S.allWords.find(w => w.key === key);
+const findSign = id => S.signById.get(id) || S.signs.find(s => String(s.qId) === String(id));
 function lawUrl(rule) {
   if (!rule || !/ЗОБС|ZOBS/i.test(rule)) return '';
   const m = rule.match(/(?:чл|čl|члан|član)\.?\s*(\d+)/i);
@@ -625,7 +636,7 @@ function md(s) {
   return out;
 }
 const qref = id => `<button class="qref" data-action="open-q" data-qid="${id}" title="Открыть вопрос ${id}">qId ${id}</button>`;
-const withQrefs = html => html.replace(/\(?\bqId\s+(\d+(?:\s*,\s*\d+)*)\)?/g, (_, list) => list.split(/\s*,\s*/).map(id => qref(id)).join(' '));
+const withQrefs = html => html.replace(/\(\s*(?:qId\s+(\d+(?:\s*,\s*\d+)*)|q(\d{4,6}))\s*\)|\b(?:qId\s+(\d+(?:\s*,\s*\d+)*)|q(\d{4,6}))\b/g, (_, a, b, c, d) => (a || b || c || d).split(/\s*,\s*/).map(id => qref(id)).join(' '));
 const inlineFmt = s => withQrefs(esc(s).replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>'));
 /* Cheat-sheet markup: {{serbian}}, **bold**, [[q:123]] */
 function rich(s) {
@@ -802,8 +813,9 @@ function scopeStatsHtml() {
 }
 function updateScopeStats() { const el = $('#scope-stats'); if (el) el.innerHTML = scopeStatsHtml(); }
 function contextHeader() {
-  if (S.view === 'inbox') return `<header class="ctx"><div class="eyebrow">Очередь уточнений</div><h1 class="ctx-title ru">Вопросы агенту</h1><p class="ctx-lead">Все ваши запросы на разбор. Ответы агента появляются здесь и прямо в карточке термина, слова или вопроса.</p></header>`;
+  if (S.view === 'inbox') return `<header class="ctx"><div class="eyebrow">Очередь уточнений</div><h1 class="ctx-title ru">Вопросы агенту</h1><p class="ctx-lead">Все ваши запросы на разбор. Ответы агента появляются здесь и прямо в карточке термина, слова, знака или вопроса.</p></header>`;
   if (S.view === 'cheats') return `<header class="ctx"><div class="eyebrow">Все области</div><h1 class="ctx-title ru">Шпаргалки</h1><p class="ctx-lead">Главные ловушки экзамена в сравнительных таблицах. Каждая строка сверена с ЗОБС и билетами eUprava.</p></header>`;
+  if (S.view === 'signs') return `<header class="ctx"><div class="eyebrow">Область 8 · Саобраћајна сигнализација</div><h1 class="ctx-title ru">Дорожные знаки Сербии</h1><p class="ctx-lead">Официальные иллюстрации МВД Сербии (eUprava) по всем 7 группам сигнализации: перевод, точная формулировка билета, ловушки и режим самопроверки.</p></header>`;
   const a = curArea(), s = curSub();
   const crumbs = [`<button class="crumb" data-action="go-area" data-area="ALL">Все области</button>`];
   if (a) crumbs.push(`<button class="crumb" data-action="go-area" data-area="${a.id}">Область ${a.order} из 14</button>`);
@@ -838,7 +850,7 @@ function contextHeader() {
   </header>`;
 }
 function tabsBar() {
-  const counts = { terms: scopeTerms().length, words: scopeWords().length, questions: scopeQCount() };
+  const counts = { terms: scopeTerms().length, words: scopeWords().length, signs: S.signs.length, questions: scopeQCount() };
   const p = pendingCount(), an = answeredCount();
   return `<nav class="tabs" role="tablist" aria-label="Разделы">${VIEWS.map(v => {
     let badge = '';
@@ -855,10 +867,11 @@ function render() {
 }
 function renderMain() {
   const m = $('#main');
-  const views = { terms: termsView, words: wordsView, questions: questionsView, cheats: cheatsView, inbox: inboxView };
+  const views = { terms: termsView, words: wordsView, signs: signsView, questions: questionsView, cheats: cheatsView, inbox: inboxView };
   m.innerHTML = `<div class="page">${contextHeader()}${tabsBar()}<section class="view view-${S.view}" id="view">${views[S.view]()}</section></div>`;
   if (S.view === 'terms') fillTerms();
   else if (S.view === 'words') fillWords();
+  else if (S.view === 'signs') fillSigns();
   else if (S.view === 'questions') afterQuestions();
   else if (S.view === 'inbox') markSeen();
 }
@@ -990,6 +1003,134 @@ function wordRow(w, max) {
       </div>
     </div>
   </li>`;
+}
+
+/* ───────────────────────── view: signs ───────────────────────── */
+function signCatOf(id) { return S.signCats.find(c => c.id === id); }
+function filteredSigns() {
+  const s = norm(S.sv.search);
+  let list = S.signs.filter(x => {
+    if (S.sv.cat !== 'all' && x.cat !== S.sv.cat) return false;
+    if (S.sv.onlyTrap && !x.trap) return false;
+    if (!s) return true;
+    return norm([x.title_ru, x.ru, x.cyr, x.lat, x.trap, x.subtag, String(x.qId)].join(' ')).includes(s);
+  });
+  if (S.sv.mode === 'quiz' && Array.isArray(S.sv.order)) {
+    const pos = new Map(S.sv.order.map((id, i) => [id, i]));
+    list = list.slice().sort((a, b) => (pos.get(a.id) ?? 9999) - (pos.get(b.id) ?? 9999));
+  }
+  return list;
+}
+function allVisibleRevealed(list) {
+  const items = list || filteredSigns();
+  return items.length > 0 && items.every(x => S.sv.revealed.has(x.id));
+}
+function syncRevealAllBtn(list) {
+  const b = $('#s-reveal-all');
+  if (!b) return;
+  const items = list || filteredSigns();
+  const allOpen = allVisibleRevealed(items);
+  b.disabled = !items.length;
+  b.setAttribute('aria-pressed', String(allOpen));
+  b.textContent = allOpen ? 'Скрыть все' : 'Показать все';
+}
+function signsView() {
+  if (!S.signs.length) {
+    return emptyState('Каталог знаков не загружен', 'Убедитесь, что доступен файл <code>data/signs_all.json</code>.', `<button class="btn" data-action="retry-boot">Обновить страницу</button>`);
+  }
+  const cnt = c => S.signs.filter(x => x.cat === c).length;
+  const trapCnt = S.signs.filter(x => (S.sv.cat === 'all' || x.cat === S.sv.cat) && x.trap).length;
+  const chip = (id, label, n) => `<button class="chip${S.sv.cat === id ? ' on' : ''}" data-action="s-cat" data-c="${id}" aria-pressed="${S.sv.cat === id}">${esc(label)}<i>${n}</i></button>`;
+  const quiz = S.sv.mode === 'quiz';
+  const allOpen = quiz && allVisibleRevealed();
+  return `<div class="toolbar s-toolbar">
+      <div class="seg" role="group" aria-label="Режим изучения знаков">
+        <button class="${!quiz ? 'on' : ''}" id="s-mode-catalog" data-action="s-mode" data-m="catalog" aria-pressed="${!quiz}">${ic('list')}<span>Каталог</span></button>
+        <button class="${quiz ? 'on' : ''}" id="s-mode-quiz" data-action="s-mode" data-m="quiz" aria-pressed="${quiz}" title="Скрывает названия и переводы — проверяйте себя по картинке">${ic('eye')}<span>Самопроверка</span></button>
+      </div>
+      <label class="field">${ic('search')}<input id="s-search" type="search" placeholder="Найти знак: название, ћирилица, latinica или qId" value="${esc(S.sv.search)}" autocomplete="off"></label>
+      <button class="chip${S.sv.onlyTrap ? ' on' : ''}" data-action="s-trap" id="s-trap-btn" aria-pressed="${S.sv.onlyTrap}">${ic('warn')}<span>С ловушкой</span><i id="s-trap-cnt">${trapCnt}</i></button>
+      ${quiz ? `<button class="btn ghost" id="s-shuffle-btn" data-action="s-shuffle" title="Перемешать карточки">${ic('shuffle')}<span>Перемешать</span></button>
+      <button class="btn ghost" id="s-reveal-all" data-action="s-reveal-all" aria-pressed="${allOpen}">${allOpen ? 'Скрыть все' : 'Показать все'}</button>` : ''}
+      <div class="chips s-cats">${chip('all', 'Все', S.signs.length)}${S.signCats.map(c => chip(c.id, c.label, cnt(c.id))).join('')}</div>
+    </div>
+    <div id="s-body"></div>`;
+}
+function fillSigns() {
+  const body = $('#s-body'); if (!body) return;
+  const tc = $('#s-trap-cnt');
+  if (tc) tc.textContent = S.signs.filter(x => (S.sv.cat === 'all' || x.cat === S.sv.cat) && x.trap).length;
+  const list = filteredSigns();
+  syncRevealAllBtn(list);
+  if (!list.length) {
+    body.innerHTML = emptyState('Знаки не найдены', 'Попробуйте другой запрос или сбросьте фильтры.', `<button class="btn" data-action="s-clear">Сбросить фильтры</button>`);
+    return;
+  }
+  const cat = signCatOf(S.sv.cat);
+  const quiz = S.sv.mode === 'quiz';
+  const rule = cat ? `<div class="sign-rule">${ic('bulb')}<div><b>${esc(cat.title)}.</b> ${inlineFmt(cat.rule)}</div></div>` : '';
+  const quizBanner = quiz ? `<div class="how">${ic('eye')}<span>Режим самопроверки: сначала вспомните значение знака, затем нажмите <b>«Показать значение»</b>. Кнопка <code>qId</code> открывает официальный билет eUprava.</span></div>` : '';
+  body.innerHTML = `${rule}${quizBanner}
+    <div class="signs-grid">${list.map(signCard).join('')}</div>
+    <p class="foot-note">Показано ${nf(list.length)} из ${nf(S.signs.length)} знаков · Официальные иллюстрации eUprava (Область 8 «Саобраћајна сигнализација»).</p>`;
+}
+function signCard(s) {
+  const cat = signCatOf(s.cat);
+  const quiz = S.sv.mode === 'quiz';
+  const open = !quiz || S.sv.revealed.has(s.id);
+  const hasNote = !!noteOf('signs', s.id);
+  const ans = ansOf(s.qId);
+  const qCls = ans ? (ans.ok ? ' ok' : ' bad') : '';
+  return `<article class="card sign-card${quiz && !open ? ' masked' : ''}" id="sign-${esc(s.id)}">
+    <div class="sign-media">
+      <button type="button" class="sign-img-btn" data-action="zoom" data-src="${esc(s.img)}" data-qid="${s.qId}" aria-label="Увеличить иллюстрацию (qId ${s.qId})" title="Нажмите, чтобы увеличить">
+        <img class="sign-img" src="${esc(s.img)}" alt="${esc(open ? s.title_ru : 'Дорожный знак Сербии')}" loading="lazy" decoding="async">
+      </button>
+      <div class="sign-badges">
+        <span class="tag scat-${esc(s.cat)}">${esc((cat && cat.tag) || s.cat)}</span>
+        ${s.subtag ? `<span class="tag ssub">${esc(s.subtag)}</span>` : ''}
+      </div>
+      <button class="sign-qid${qCls}" data-action="open-q" data-qid="${s.qId}" title="Открыть официальный билет eUprava (qId ${s.qId})">qId ${s.qId}</button>
+    </div>
+    <div class="sign-body">
+      ${open ? `
+        <h3 class="sign-title">${esc(s.title_ru)}</h3>
+        <p class="sign-ru">${inlineFmt(s.ru)}</p>
+        <div class="sign-sr sr" lang="${L()}">${esc(sr(s.cyr, s.lat))}</div>
+        ${s.trap ? `<div class="sign-trap">${ic('warn')}<span>${inlineFmt(s.trap)}</span></div>` : ''}
+        ${noteBlock('signs', s.id, 'sign', s.id)}${agentBlocks('sign', s.id)}
+      ` : `
+        <div class="sign-mask">
+          <button class="btn primary" data-action="s-reveal" data-id="${esc(s.id)}">${ic('eye')}<span>Показать значение</span></button>
+        </div>
+      `}
+    </div>
+    <footer class="sign-foot">
+      ${quiz && open ? `<button class="btn ghost" data-action="s-reveal" data-id="${esc(s.id)}">Скрыть</button>` : `<button class="btn ghost" data-action="open-q" data-qid="${s.qId}">${ic('exam')}<span>В билет</span></button>`}
+      <span class="spacer"></span>
+      <button class="icon-btn agent" data-action="ask" data-type="sign" data-id="${esc(s.id)}" title="Уточнить у агента" aria-label="Уточнить у агента">${ic('chat')}</button>
+      <button class="icon-btn${hasNote ? ' on' : ''}" data-action="note" data-type="sign" data-id="${esc(s.id)}" title="${hasNote ? 'Изменить заметку' : 'Заметка'}" aria-label="Заметка">${ic('pencil')}</button>
+    </footer>
+  </article>`;
+}
+function refreshSignCard(id, restoreFocus) {
+  const s = findSign(id);
+  const el = s && document.getElementById('sign-' + s.id);
+  if (el) {
+    el.outerHTML = signCard(s);
+    if (restoreFocus) {
+      const btn = document.querySelector(`#sign-${CSS.escape(s.id)} [data-action="s-reveal"]`);
+      if (btn) btn.focus({ preventScroll: true });
+    }
+  }
+  syncRevealAllBtn();
+}
+function showSign(id) {
+  const s = findSign(id);
+  if (!s) { toast('Знак не найден', { kind: 'bad' }); return; }
+  S.sv.search = ''; S.sv.cat = 'all'; S.sv.onlyTrap = false; S.sv.mode = 'catalog'; S.sv.order = null;
+  go({ view: 'signs' }, { keepScroll: true });
+  flash('#sign-' + CSS.escape(s.id));
 }
 
 /* ───────────────────────── view: questions ───────────────────────── */
@@ -1303,6 +1444,7 @@ function targetLabel(i) {
   const t = TYPE_LABEL[i.targetType] || 'Вопрос';
   if (i.targetType === 'question') return `${t} · qId ${i.targetId}`;
   if (i.targetType === 'term') return `${t} · termId ${i.targetId}`;
+  if (i.targetType === 'sign') { const sg = findSign(i.targetId); return `${t} · ${sg ? 'qId ' + sg.qId : i.targetId}`; }
   return t;
 }
 function placeLabel(i) {
@@ -1320,7 +1462,7 @@ function inboxView() {
     : `Автономный режим: очередь хранится в этом браузере. Скопируйте ожидающие вопросы в чат или отправьте в GitHub Issue. Локально можно запустить <code>python3 scripts/study_server.py</code>.`;
   const body = list.length ? `<div class="inbox-list">${list.map(inboxCard).join('')}</div>`
     : emptyState(all ? 'В этом разделе пусто' : 'Вопросов агенту пока нет',
-      all ? 'Выберите другой фильтр.' : 'Нажмите «Уточнить у агента» в любой карточке термина, слова или вопроса. Запрос попадёт сюда.',
+      all ? 'Выберите другой фильтр.' : 'Нажмите «Уточнить у агента» в любой карточке термина, слова, знака или вопроса. Запрос попадёт сюда.',
       `<button class="btn agent" data-action="ask" data-type="general" data-id="">${ic('chat')}<span>Задать общий вопрос</span></button>`);
   return `<div class="toolbar">
       <div class="chips">${chip('pending', 'Ожидают ответа', p)}${chip('answered', 'С ответом', a)}${chip('all', 'Все', all)}</div>
@@ -1351,6 +1493,9 @@ function inboxContext(i) {
   } else if (i.targetType === 'word') {
     const w = findWord(i.targetId);
     if (w) title = `Слово: ${srSpan(w.cyr, w.lat)}`;
+  } else if (i.targetType === 'sign') {
+    const sg = findSign(i.targetId);
+    if (sg) title = `Знак: ${esc(sg.title_ru)} (qId ${sg.qId})`;
   } else if (i.targetType === 'subarea' && S.subById[i.targetId]) {
     const x = S.subById[i.targetId];
     title = `Подобласть ${x.no}: ${srSpan(clip(x.name_cyr, 150))}`;
@@ -1362,7 +1507,7 @@ function inboxContext(i) {
 }
 function inboxCard(i) {
   const done = isAnswered(i);
-  const canJump = ['term', 'word', 'question', 'subarea', 'area'].includes(i.targetType);
+  const canJump = ['term', 'word', 'sign', 'question', 'subarea', 'area'].includes(i.targetType);
   return `<article class="card inbox-item ${done ? 'answered' : 'pending'}" id="inbox-${esc(i.id)}">
     <header class="inbox-head">
       <span class="tag state">${done ? ic('check') + 'с ответом' : ic('clock') + 'ожидает ответа'}</span>
@@ -1376,7 +1521,7 @@ function inboxCard(i) {
     <div class="inbox-q"><span class="inbox-q-h">Мой вопрос</span><div class="pre">${esc(i.userQuestion || '')}</div></div>
     ${done ? `<div class="callout agent"><div class="callout-h">${ic('chat')}<span>Ответ агента</span>${i.updatedAt ? `<span class="callout-q">${esc(i.updatedAt)}</span>` : ''}</div><div class="callout-b md">${md(i.agentAnswer || '')}</div></div>` : ''}
     <footer class="card-actions">
-      ${canJump ? `<button class="btn" data-action="i-jump" data-id="${esc(i.id)}">${ic('arrowR')}<span>Перейти к ${{ term: 'термину', word: 'слову', question: 'вопросу', subarea: 'подобласти', area: 'области' }[i.targetType]}</span></button>` : ''}
+      ${canJump ? `<button class="btn" data-action="i-jump" data-id="${esc(i.id)}">${ic('arrowR')}<span>Перейти к ${{ term: 'термину', word: 'слову', sign: 'знаку', question: 'вопросу', subarea: 'подобласти', area: 'области' }[i.targetType]}</span></button>` : ''}
       <button class="btn ghost" data-action="i-copy" data-id="${esc(i.id)}">${ic('copy')}<span>Копировать для чата</span></button>
       <span class="spacer"></span>
       <button class="btn ghost danger" data-action="i-del" data-id="${esc(i.id)}">${ic('trash')}<span>Удалить</span></button>
@@ -1390,6 +1535,9 @@ function inboxItemText(i, n) {
   if (i.targetType === 'question') {
     const q = S.qIndex.get(Number(i.targetId));
     if (q && q.imageUrl) lines.push(`   Иллюстрация: ${fullImgUrl(q.imageUrl)}`);
+  } else if (i.targetType === 'sign') {
+    const sg = findSign(i.targetId);
+    if (sg && sg.img) lines.push(`   Иллюстрация: ${fullImgUrl(sg.img)}`);
   }
   lines.push(`   Вопрос: ${String(i.userQuestion || '').replace(/\n/g, '\n           ')}`);
   return lines.join('\n');
@@ -1400,13 +1548,14 @@ function copyAllPending() {
   const text = `Ответь, пожалуйста, на мои вопросы по теории сербского экзамена ПДД (eUprava). В очереди ${items.length}:\n\n`
     + items.map((i, k) => inboxItemText(i, k + 1)).join('\n\n')
     + `\n\nОтвечай по-русски, сербские слова давай кириллицей и латиницей.`
-    + (S.mode === 'server' ? ` Запиши каждый ответ в data/agent_inbox.json: поле agentAnswer у записи с тем же id и status: "answered".` : '');
+    + (S.mode === 'server' ? ` Запиши каждый ответ в local_state/agent_inbox.json: поле agentAnswer у записи с тем же id и status: "answered".` : '');
   copyText(text, `Скопировано: ${items.length} ${plural(items.length, Q_WORDS)}. Вставьте в чат с агентом.`);
 }
 function jumpToItem(i) {
   if (i.targetType === 'question') return jumpToQuestion(i.targetId, i.areaId, i.subId);
   if (i.targetType === 'term') return showTerm(i.targetId);
   if (i.targetType === 'word') return showWord(i.targetId);
+  if (i.targetType === 'sign') return showSign(i.targetId);
   if (i.targetType === 'subarea' && S.subById[i.targetId]) return go({ areaId: S.subById[i.targetId].areaId, subId: i.targetId, view: 'terms' });
   if (i.targetType === 'area' && S.areaById[i.targetId]) return go({ areaId: i.targetId, view: 'terms' });
   toast('Объект не найден', { kind: 'bad' });
@@ -1452,6 +1601,11 @@ function ctxFor(type, id) {
     const areaId = (subId && S.subById[subId] && S.subById[subId].areaId) || pick(w.areas_found, S.areaId);
     return { type, id: w.key, areaId, subId, cyr: w.cyr, lat: w.lat, ru: w.ru, stress: w.cyr_stressed, idLabel: 'слово',
       title: `Слово: ${w.cyr} (${toLat(w.lat || w.cyr)})`, snippet: clip([w.ru, w.ex].filter(Boolean).join(' · '), 420), extra: w.etym, bucket: 'words', key: w.key };
+  }
+  if (type === 'sign') {
+    const sg = findSign(id); if (!sg) return null;
+    return { type, id: sg.id, areaId: sg.areaId, subId: sg.subId, cyr: sg.cyr, lat: sg.lat, ru: sg.title_ru, extra: sg.ru, img: sg.img, qId: sg.qId, idLabel: 'qId ' + sg.qId,
+      title: `Знак: ${sg.title_ru} (qId ${sg.qId})`, snippet: clip(`${sg.ru} · eUprava: ${sg.cyr}`, 420), bucket: 'signs', key: sg.id };
   }
   if (type === 'question') {
     const q = QV.byId.get(Number(id)) || S.qIndex.get(Number(id)); if (!q) return null;
@@ -1516,6 +1670,11 @@ function ctxCard(c) {
     body = `<div class="ctx-sr sr" lang="${L()}">${esc(sr(c.q.Text, c.q.Text_lat).trim())}</div>
       <ol class="ctx-choices">${c.q.Choices.map(ch => `<li class="${shown && ch.isCorrect ? 'ok' : ''}"><span class="sr" lang="${L()}">${esc(sr(ch.Text, ch.Text_lat).trim())}</span>${shown && ch.isCorrect ? ic('check') : ''}</li>`).join('')}</ol>
       ${shown ? '' : '<div class="ctx-extra">Верный ответ скрыт, пока вы не ответили. Агент получит его вместе с вопросом.</div>'}`;
+  } else if (c.type === 'sign') {
+    body = `${c.img ? `<div class="ctx-sign-wrap"><img class="ctx-sign-thumb" src="${esc(c.img)}" alt="${esc(c.ru || '')}"></div>` : ''}
+      <div class="ctx-sr">${esc(c.ru || '')}</div>
+      <div class="ctx-alt"><span class="sr" lang="${L()}">${esc(sr(c.cyr, c.lat))}</span></div>
+      ${c.extra ? `<div class="ctx-extra">${esc(clip(c.extra, 240))}</div>` : ''}`;
   } else if (c.cyr) {
     body = `<div class="ctx-sr sr" lang="${L()}">${esc(sr(c.cyr, c.lat))}</div>
       ${c.type === 'term' || c.type === 'word' ? `<div class="ctx-alt"><span class="sr alt" lang="${Lalt()}">${esc(srAlt(c.cyr, c.lat))}</span>${c.ru ? ` — ${esc(c.ru)}` : ''}</div>` : ''}
@@ -1600,6 +1759,7 @@ function drawerPrompt() {
     if (c.stress) lines.push(`Ударение: ${c.stress}`);
     if (c.ru) lines.push(`Перевод: ${c.ru}`);
     if (c.extra) lines.push(`Текущее объяснение: ${clip(c.extra, 600)}`);
+    if (c.img) lines.push(`Иллюстрация: ${fullImgUrl(c.img)}`);
   }
   lines.push('', 'Что нужно:');
   if (qs.length) qs.forEach((q, i) => lines.push(`  ${i + 1}. ${q}`));
@@ -1781,7 +1941,7 @@ function validateImport(d) {
   const nextNotes = Object.assign(emptyNotes(), JSON.parse(JSON.stringify(S.notes)));
   if (d.notes != null) {
     if (typeof d.notes !== 'object' || Array.isArray(d.notes)) throw new Error('notes должен быть объектом');
-    for (const b of ['terms', 'words', 'questions', 'subareas']) {
+    for (const b of ['terms', 'words', 'questions', 'subareas', 'signs']) {
       if (d.notes[b] == null) continue;
       if (typeof d.notes[b] !== 'object' || Array.isArray(d.notes[b])) throw new Error(`notes.${b} должен быть объектом`);
       for (const [k, v] of Object.entries(d.notes[b])) {
@@ -1872,6 +2032,8 @@ function runSearch() {
   if (terms2.length) groups.push({ title: 'Термины', total: terms2.length, items: terms2.slice(0, 5).map(t => ({ a: 'open-term', d: { id: t.id }, main: sr(t.cyr, t.lat), side: t.ru })) });
   const words = S.allWords.filter(w => norm([w.cyr, w.lat, w.ru].join(' ')).includes(s));
   if (words.length) groups.push({ title: 'Словарь', total: words.length, items: words.slice(0, 5).map(w => ({ a: 'open-word', d: { id: w.key }, main: sr(w.cyr, w.lat), side: w.ru })) });
+  const signs = S.signs.filter(sg => norm([sg.title_ru, sg.ru, sg.cyr, sg.lat, String(sg.qId)].join(' ')).includes(s));
+  if (signs.length) groups.push({ title: 'Дорожные знаки', total: signs.length, items: signs.slice(0, 5).map(sg => ({ a: 'open-sign', d: { id: sg.id }, main: sg.title_ru, side: `qId ${sg.qId}`, ru: true, mono: true })) });
   let qNote = '';
   if (S.allQ) {
     const isId = /^\d{3,6}$/.test(raw);
@@ -1890,7 +2052,7 @@ function runSearch() {
     html += `<div class="sp-group"><div class="sp-h">${g.title}<i>${nf(g.total)}</i></div>`;
     g.items.forEach(it => {
       GS.items.push(it);
-      html += `<button class="sp-item${k === 0 ? ' sel' : ''}${it.more ? ' more' : ''}" data-action="gs-pick" data-k="${k}"><span class="sp-main${it.more ? '' : ' sr'}" lang="${it.more ? 'ru' : L()}">${esc(it.main)}</span>${it.side ? `<span class="sp-side${it.mono ? ' mono' : ''}">${esc(clip(it.side, 46))}</span>` : ''}</button>`;
+      html += `<button class="sp-item${k === 0 ? ' sel' : ''}${it.more ? ' more' : ''}" data-action="gs-pick" data-k="${k}"><span class="sp-main${it.more || it.ru ? '' : ' sr'}" lang="${it.more || it.ru ? 'ru' : L()}">${esc(it.main)}</span>${it.side ? `<span class="sp-side${it.mono ? ' mono' : ''}">${esc(clip(it.side, 46))}</span>` : ''}</button>`;
       k++;
     });
     html += '</div>';
@@ -1903,10 +2065,11 @@ function pickSearch(k) {
   const input = $('#gsearch-input'), raw = GS.q;
   $('#gsearch-pop').hidden = true;
   input.value = ''; input.blur();
-  if (it.a === 'go-area') go({ areaId: it.d.area, view: S.view === 'inbox' || S.view === 'cheats' ? 'terms' : S.view });
-  else if (it.a === 'go-sub') go({ areaId: it.d.area, subId: it.d.sub, view: S.view === 'inbox' || S.view === 'cheats' ? 'terms' : S.view });
+  if (it.a === 'go-area') go({ areaId: it.d.area, view: S.view === 'inbox' || S.view === 'cheats' || S.view === 'signs' ? 'terms' : S.view });
+  else if (it.a === 'go-sub') go({ areaId: it.d.area, subId: it.d.sub, view: S.view === 'inbox' || S.view === 'cheats' || S.view === 'signs' ? 'terms' : S.view });
   else if (it.a === 'open-term') showTerm(it.d.id);
   else if (it.a === 'open-word') showWord(it.d.id);
+  else if (it.a === 'open-sign') showSign(it.d.id);
   else if (it.a === 'open-q') jumpToQuestion(it.d.qid);
   else if (it.a === 'search-all-q') { QV.filter = 'all'; QV.search = raw; QV.mode = 'list'; QV.key = null; go({ areaId: 'ALL', view: 'questions' }, { keepSearch: true }); }
 }
@@ -1928,8 +2091,8 @@ function onClick(e) {
     case 'set-script': S.script = d.script; LS.set('script', S.script); softRender(); if (D.open) renderDrawer(); break;
     case 'toggle-theme': S.theme = S.theme === 'dark' ? 'light' : 'dark'; LS.set('theme', S.theme); refreshTopbar(); break;
     case 'open-inbox': S.iv.filter = pendingCount() || !answeredCount() ? 'pending' : 'answered'; go({ view: 'inbox' }); break;
-    case 'go-area': go({ areaId: d.area, view: d.view || (S.view === 'inbox' || S.view === 'cheats' ? 'terms' : S.view) }); break;
-    case 'go-sub': go({ areaId: d.area, subId: d.sub, view: d.view || (S.view === 'inbox' || S.view === 'cheats' ? 'terms' : S.view) }); break;
+    case 'go-area': go({ areaId: d.area, view: d.view || (S.view === 'inbox' || S.view === 'cheats' || S.view === 'signs' ? 'terms' : S.view) }); break;
+    case 'go-sub': go({ areaId: d.area, subId: d.sub, view: d.view || (S.view === 'inbox' || S.view === 'cheats' || S.view === 'signs' ? 'terms' : S.view) }); break;
     case 'toggle-area': if (S.expanded.has(d.area)) S.expanded.delete(d.area); else S.expanded.add(d.area); LS.set('expanded', [...S.expanded]); renderSidebar(); break;
     case 'set-view': go({ view: d.view }, { keepScroll: true }); break;
     case 'toggle-desc': el.classList.toggle('open'); break;
@@ -1946,6 +2109,44 @@ function onClick(e) {
     case 'add-word': addWordModal(); break;
     case 'del-word': if (confirm('Удалить своё слово?')) saveNotes({ action: 'delete_custom_word', id: d.id }).then(ok => { if (ok) { softRender(); toast('Слово удалено'); } }); break;
     case 'open-word': showWord(d.id); break;
+    /* signs */
+    case 's-cat':
+      S.sv.cat = d.c;
+      $$('[data-action="s-cat"]').forEach(b => { const on = b.dataset.c === d.c; b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on)); });
+      fillSigns();
+      break;
+    case 's-trap':
+      S.sv.onlyTrap = !S.sv.onlyTrap;
+      { const b = $('#s-trap-btn'); if (b) { b.classList.toggle('on', S.sv.onlyTrap); b.setAttribute('aria-pressed', String(S.sv.onlyTrap)); } }
+      fillSigns();
+      break;
+    case 's-mode':
+      S.sv.mode = d.m; S.sv.revealed.clear(); if (d.m !== 'quiz') S.sv.order = null;
+      renderMain();
+      { const b = $('#s-mode-' + d.m); if (b) b.focus({ preventScroll: true }); }
+      break;
+    case 's-shuffle': {
+      const ids = S.signs.map(x => x.id);
+      for (let i = ids.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [ids[i], ids[j]] = [ids[j], ids[i]]; }
+      S.sv.order = ids; S.sv.revealed.clear(); renderMain();
+      { const b = $('#s-shuffle-btn'); if (b) b.focus({ preventScroll: true }); }
+      toast('Карточки знаков перемешаны');
+      break;
+    }
+    case 's-reveal':
+      if (S.sv.revealed.has(d.id)) S.sv.revealed.delete(d.id); else S.sv.revealed.add(d.id);
+      refreshSignCard(d.id, true);
+      break;
+    case 's-reveal-all': {
+      const vis = filteredSigns();
+      if (allVisibleRevealed(vis)) vis.forEach(x => S.sv.revealed.delete(x.id));
+      else vis.forEach(x => S.sv.revealed.add(x.id));
+      fillSigns();
+      { const b = $('#s-reveal-all'); if (b) b.focus({ preventScroll: true }); }
+      break;
+    }
+    case 's-clear': S.sv.cat = 'all'; S.sv.search = ''; S.sv.onlyTrap = false; renderMain(); break;
+    case 'open-sign': showSign(d.id); break;
     /* questions */
     case 'q-mode': QV.mode = d.m; LS.set('qmode', QV.mode); $$('[data-action="q-mode"]').forEach(b => b.classList.toggle('on', b.dataset.m === d.m)); QV.page = Math.floor(QV.idx / PAGE); fillQ(); break;
     case 'q-filter': QV.filter = d.f; applyQFilter(); updateQChips(); fillQ(); break;
@@ -2013,6 +2214,7 @@ function onClick(e) {
 const onSearchInput = {
   't-search': debounce(v => { S.tv.search = v; fillTerms(); }, 120),
   'w-search': debounce(v => { S.wv.search = v; fillWords(); }, 120),
+  's-search': debounce(v => { S.sv.search = v; fillSigns(); }, 120),
   'q-search': debounce(v => { QV.search = v; applyQFilter(); fillQ(); }, 160),
   'gsearch-input': debounce(() => runSearch(), 120),
 };
@@ -2096,14 +2298,14 @@ function fallbackScreen(detail) {
     <ol class="fallback-steps">
       <li><b>Рекомендуется.</b> Запустите сервер в папке проекта и откройте <a href="http://127.0.0.1:8765/">http://127.0.0.1:8765/</a>. Очередь агенту, заметки и прогресс будут сохраняться в <code>local_state/</code>.
         <div class="cmd"><code>python3 scripts/study_server.py</code><button class="btn ghost" data-action="copy-cmd">${ic('copy')}<span>Копировать</span></button></div></li>
-      <li><b>Без сервера.</b> Выберите файлы из папки <code>data/</code>: <code>all_questions.json</code>, <code>glossary_all.json</code>, <code>vocabulary_all.json</code>. Заметки и прогресс сохранятся в этом браузере.
+      <li><b>Без сервера.</b> Выберите файлы из папки <code>data/</code>: <code>all_questions.json</code>, <code>glossary_all.json</code>, <code>vocabulary_all.json</code> (и опционально <code>signs_all.json</code> для раздела «Знаки»). Заметки и прогресс сохранятся в этом браузере.
         <div class="cmd"><button class="btn primary" data-action="pick-files">${ic('upload')}<span>Выбрать файлы данных</span></button><input type="file" id="fallback-files" accept="application/json,.json" multiple hidden><button class="btn ghost" data-action="retry-boot">${ic('refresh')}<span>Повторить загрузку</span></button></div></li>
     </ol>
     ${detail ? `<p class="fallback-err">${esc(detail)}</p>` : ''}
   </div></div>`;
 }
 function bootFromFiles(files) {
-  const want = { 'all_questions.json': null, 'glossary_all.json': null, 'vocabulary_all.json': null, 'user_notes.json': null, 'agent_inbox.json': null, 'progress.json': null };
+  const want = { 'all_questions.json': null, 'glossary_all.json': null, 'vocabulary_all.json': null, 'signs_all.json': null, 'user_notes.json': null, 'agent_inbox.json': null, 'progress.json': null };
   const picked = Array.from(files).filter(f => f.name in want);
   Promise.all(picked.map(f => f.text().then(t => { want[f.name] = JSON.parse(t); }))).then(() => {
     const miss = ['all_questions.json', 'glossary_all.json', 'vocabulary_all.json'].filter(n => !want[n]);
@@ -2113,7 +2315,7 @@ function bootFromFiles(files) {
       return;
     }
     document.body.classList.remove('no-data');
-    start(bundleFromStatic(want['all_questions.json'], want['glossary_all.json'], want['vocabulary_all.json'], want['user_notes.json'], want['agent_inbox.json'], want['progress.json']), 'static');
+    start(bundleFromStatic(want['all_questions.json'], want['glossary_all.json'], want['vocabulary_all.json'], want['user_notes.json'], want['agent_inbox.json'], want['progress.json'], want['signs_all.json']), 'static');
   }).catch(() => toast('Не удалось прочитать файлы. Нужны JSON из папки data/.', { kind: 'bad' }));
 }
 function start(bundle, mode) {
@@ -2164,6 +2366,12 @@ async function boot() {
     if (t && t.classList && t.classList.contains('q-image')) {
       const fig = t.closest('.q-fig');
       if (fig) fig.innerHTML = `<div class="img-fail">${ic('image')}<span>Иллюстрация не загрузилась. <a href="${esc(t.src)}" target="_blank" rel="noopener">Открыть файл</a></span></div>`;
+    } else if (t && t.classList && t.classList.contains('sign-img')) {
+      const target = t.closest('.sign-img-btn') || t;
+      const box = document.createElement('div');
+      box.className = 'img-fail';
+      box.innerHTML = `${ic('image')}<span>Иллюстрация не загрузилась. <a href="${esc(t.src)}" target="_blank" rel="noopener">Открыть файл</a></span>`;
+      target.replaceWith(box);
     }
   }, true);
   window.addEventListener('popstate', () => { const r = parseHash(); if (r && S.mode !== 'boot') { applyRoute(r); render(); } });

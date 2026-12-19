@@ -32,6 +32,7 @@ ALLOWED_EXACT_FILES = {
     "/data/all_questions.json": "data/all_questions.json",
     "/data/glossary_all.json": "data/glossary_all.json",
     "/data/vocabulary_all.json": "data/vocabulary_all.json",
+    "/data/signs_all.json": "data/signs_all.json",
     "/data/taxonomy.json": "data/taxonomy.json",
 }
 ALLOWED_PREFIX_EXTS = {
@@ -41,8 +42,8 @@ ALLOWED_PREFIX_EXTS = {
 SAFE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{4,64}$")
 
 WRITE_LOCK = threading.Lock()
-NOTE_BUCKETS = ("terms", "words", "questions", "subareas")
-EMPTY_NOTES = {"terms": {}, "words": {}, "questions": {}, "subareas": {}, "customTerms": [], "customWords": []}
+NOTE_BUCKETS = ("terms", "words", "questions", "subareas", "signs")
+EMPTY_NOTES = {"terms": {}, "words": {}, "questions": {}, "subareas": {}, "signs": {}, "customTerms": [], "customWords": []}
 EMPTY_PROGRESS = {"answered": {}, "marked": {}, "completedSubareas": []}
 
 _questions_cache = {"mtime": None, "data": None}
@@ -258,6 +259,7 @@ class StudyHandler(http.server.SimpleHTTPRequestHandler):
                 "areas": areas_meta,
                 "glossary": read_data_json("glossary_all.json", {"terms": []}),
                 "vocab": read_data_json("vocabulary_all.json", {"categories": [], "words": []}),
+                "signs": read_data_json("signs_all.json", {"categories": [], "signs": []}),
                 "notes": {**EMPTY_NOTES, **read_state_json("user_notes.json", EMPTY_NOTES)},
                 "inbox": read_state_json("agent_inbox.json", {"items": []}),
                 "progress": {**EMPTY_PROGRESS, **read_state_json("progress.json", EMPTY_PROGRESS)},
