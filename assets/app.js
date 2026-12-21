@@ -935,6 +935,10 @@ function renderMain() {
   const m = $('#main');
   const views = { terms: termsView, words: wordsView, signs: signsView, questions: questionsView, cheats: cheatsView, inbox: inboxView };
   m.innerHTML = `<div class="page">${contextHeader()}${tabsBar()}<section class="view view-${S.view}" id="view">${views[S.view]()}</section></div>`;
+  const tabs = $('.tabs', m), activeTab = tabs && $('.tab.on', tabs);
+  if (tabs && activeTab && tabs.scrollWidth > tabs.clientWidth) {
+    tabs.scrollLeft = Math.max(0, activeTab.offsetLeft - (tabs.clientWidth - activeTab.offsetWidth) / 2);
+  }
   if (S.view === 'terms') fillTerms();
   else if (S.view === 'words') fillWords();
   else if (S.view === 'signs') fillSigns();
@@ -1313,8 +1317,48 @@ function jbClass(qId, i) {
   const r = ansOf(qId);
   return 'jb' + (r ? (r.ok ? ' ok' : ' bad') : '') + (isMarked(qId) ? ' mk' : '') + (i === QV.idx ? ' cur' : '');
 }
+function focusNavMidHtml(q, idx, n) {
+  const r = q && ansOf(q.qId);
+  const draft = q ? (QV.draft.get(q.qId) || new Set()) : new Set();
+  if (q && !r && draft.size) {
+    const need = q.ChoicesReq;
+    return `<button class="btn primary q-nav-check" data-action="q-check" data-qid="${q.qId}">${ic('check')}<span>Проверить</span>${need > 1 ? `<i class="btn-count">${draft.size}/${need}</i>` : ''}</button>`;
+  }
+  return `<button class="q-nav-pos" data-action="q-scroll-jumper" title="Перейти к списку номеров вопросов"><b>${idx + 1}</b><span> / ${nf(n)}</span></button>`;
+}
+function syncFocusNav() {
+  const nav = $('#q-nav');
+  if (!nav || !QV.ids.length) return;
+  const n = QV.ids.length, i = QV.idx, q = QV.byId.get(QV.ids[i]);
+  const done = !!(q && ansOf(q.qId));
+  const pb = $('[data-action="q-prev"]', nav), nb = $('[data-action="q-next"]', nav), mid = $('#q-nav-mid', nav);
+  if (pb) pb.disabled = i === 0;
+  if (nb) {
+    nb.disabled = i >= n - 1;
+    nb.classList.toggle('primary', done && i < n - 1);
+  }
+  if (mid) mid.innerHTML = focusNavMidHtml(q, i, n);
+}
+function stickyHeaderOffset() {
+  const topbar = $('#topbar'), tabs = $('.tabs');
+  return (topbar ? topbar.offsetHeight : 0) + (tabs ? tabs.offsetHeight : 0) + 12;
+}
+function scrollToFocusCard(mode) {
+  const card = $('#q-focus .card.q') || $('#q-focus');
+  if (!card) return;
+  const stickyH = stickyHeaderOffset();
+  const rect = card.getBoundingClientRect();
+  const shouldScroll = mode === 'jump'
+    ? rect.top > window.innerHeight * 0.65
+    : (rect.top < stickyH - 4 || rect.top > window.innerHeight * 0.55);
+  if (shouldScroll) {
+    window.scrollTo({ top: Math.max(0, window.scrollY + rect.top - stickyH), behavior: 'smooth' });
+  }
+}
 function focusHtml() {
   const n = QV.ids.length;
+  const q = QV.byId.get(QV.ids[QV.idx]);
+  const done = !!(q && ansOf(q.qId));
   const cells = QV.ids.map((id, i) => `<button class="${jbClass(id, i)}" data-action="q-jump" data-i="${i}" data-qid="${id}">${i + 1}</button>`).join('');
   return `<div class="jumper-wrap card">
       <div class="jumper-head">
@@ -1324,12 +1368,13 @@ function focusHtml() {
       </div>
       <div class="jumper" id="jumper">${cells}</div>
     </div>
-    <div id="q-focus">${questionHtml(QV.byId.get(QV.ids[QV.idx]), QV.idx + 1, n, true)}</div>
-    <div class="q-nav">
-      <button class="btn" data-action="q-prev"${QV.idx === 0 ? ' disabled' : ''}>${ic('arrowL')}<span>Предыдущий</span></button>
-      <span class="kbd-hint"><kbd>←</kbd><kbd>→</kbd> листать · <kbd>1</kbd>–<kbd>6</kbd> выбрать · <kbd>Enter</kbd> проверить и дальше · <kbd>B</kbd> закладка · <kbd>T</kbd> перевод</span>
-      <button class="btn" data-action="q-next"${QV.idx >= n - 1 ? ' disabled' : ''}><span>Следующий</span>${ic('arrowR')}</button>
-    </div>`;
+    <div id="q-focus">${questionHtml(q, QV.idx + 1, n, true)}</div>
+    <nav class="q-nav" id="q-nav" aria-label="Навигация по билетам">
+      <button class="btn" data-action="q-prev"${QV.idx === 0 ? ' disabled' : ''}>${ic('arrowL')}<span class="q-nav-lbl-full">Предыдущий</span><span class="q-nav-lbl-short">Назад</span></button>
+      <div class="q-nav-mid" id="q-nav-mid">${focusNavMidHtml(q, QV.idx, n)}</div>
+      <button class="btn${done && QV.idx < n - 1 ? ' primary' : ''}" data-action="q-next"${QV.idx >= n - 1 ? ' disabled' : ''}><span class="q-nav-lbl-full">Следующий</span><span class="q-nav-lbl-short">Далее</span>${ic('arrowR')}</button>
+    </nav>
+    <p class="kbd-hint"><kbd>←</kbd><kbd>→</kbd> листать · <kbd>1</kbd>–<kbd>6</kbd> выбрать · <kbd>Enter</kbd> проверить и дальше · <kbd>B</kbd> закладка · <kbd>T</kbd> перевод</p>`;
 }
 function pagerHtml() {
   const n = QV.ids.length, pages = Math.ceil(n / PAGE), p = QV.page;
@@ -1440,6 +1485,7 @@ function refreshQuestion(qId) {
     const t = fresh.querySelector(`[data-action="${key.a}"]${key.pa ? `[data-pa="${key.pa}"]` : ''}`);
     if (t && !t.disabled) t.focus({ preventScroll: true });
   }
+  if (el.dataset.focus === '1') syncFocusNav();
 }
 function updateJumperCell(qId) {
   const b = $(`#jumper [data-qid="${qId}"]`);
@@ -1451,7 +1497,7 @@ function scrollJumper(smooth) {
   const top = cur.offsetTop;
   if (top < j.scrollTop || top + cur.offsetHeight > j.scrollTop + j.clientHeight) j.scrollTo({ top: Math.max(0, top - cur.offsetHeight - 6), behavior: smooth ? 'smooth' : 'auto' });
 }
-function gotoIdx(i) {
+function gotoIdx(i, opts = {}) {
   if (!QV.all || !QV.ids.length) return;
   i = Math.max(0, Math.min(QV.ids.length - 1, i));
   if (QV.mode !== 'focus') { QV.idx = i; QV.page = Math.floor(i / PAGE); fillQ(); window.scrollTo(0, 0); return; }
@@ -1463,10 +1509,9 @@ function gotoIdx(i) {
   f.innerHTML = questionHtml(QV.byId.get(QV.ids[i]), i + 1, QV.ids.length, true);
   const pos = $('#q-pos'); if (pos) pos.textContent = i + 1;
   const jn = $('#jump-n'); if (jn) jn.placeholder = i + 1;
-  const pb = $('[data-action="q-prev"]'), nb = $('[data-action="q-next"]');
-  if (pb) pb.disabled = i === 0;
-  if (nb) nb.disabled = i >= QV.ids.length - 1;
+  syncFocusNav();
   scrollJumper(true);
+  if (opts.scroll) scrollToFocusCard(opts.scroll);
 }
 function qChoose(qId, paId) {
   const q = QV.byId.get(qId) || S.qIndex.get(qId);
@@ -2270,9 +2315,20 @@ function onClick(e) {
     case 'q-filter': QV.filter = d.f; applyQFilter(); updateQChips(); fillQ(); break;
     case 'q-clear': QV.filter = 'all'; QV.search = ''; { const i = $('#q-search'); if (i) i.value = ''; } applyQFilter(); updateQChips(); fillQ(); break;
     case 'q-retry': loadQV(); break;
-    case 'q-jump': gotoIdx(+d.i); break;
-    case 'q-prev': gotoIdx(QV.idx - 1); break;
-    case 'q-next': gotoIdx(QV.idx + 1); break;
+    case 'q-jump': gotoIdx(+d.i, { scroll: 'jump' }); break;
+    case 'q-prev': gotoIdx(QV.idx - 1, { scroll: 'nav' }); break;
+    case 'q-next': gotoIdx(QV.idx + 1, { scroll: 'nav' }); break;
+    case 'q-scroll-jumper': {
+      const jw = $('.jumper-wrap');
+      if (jw) {
+        const y = Math.max(0, window.scrollY + jw.getBoundingClientRect().top - stickyHeaderOffset());
+        window.scrollTo({ top: y, behavior: 'smooth' });
+        jw.classList.remove('flash');
+        void jw.offsetWidth;
+        jw.classList.add('flash');
+      }
+      break;
+    }
     case 'q-page': QV.page = Math.max(0, +d.p); QV.idx = QV.page * PAGE; fillQ(); $('#view').scrollIntoView({ block: 'start' }); break;
     case 'q-choose': qChoose(+d.qid, +d.pa); break;
     case 'q-check': qCheck(+d.qid); break;
@@ -2346,7 +2402,7 @@ function onChange(e) {
   const t = e.target;
   if (t.id === 'import-file' && t.files[0]) importJson(t.files[0]);
   if (t.id === 'fallback-files' && t.files.length) bootFromFiles(t.files);
-  if (t.id === 'jump-n') { const n = parseInt(t.value, 10); if (n >= 1) gotoIdx(n - 1); t.value = ''; }
+  if (t.id === 'jump-n') { const n = parseInt(t.value, 10); if (n >= 1) gotoIdx(n - 1, { scroll: 'nav' }); t.value = ''; }
 }
 function onSubmit(e) {
   if (e.target.id !== 'modal') return;
@@ -2394,12 +2450,12 @@ function onKey(e) {
   if (e.key === 't' || e.key === 'T' || e.key === 'е' || e.key === 'Е') { e.preventDefault(); toggleRu(); return; }
   if (S.view !== 'questions' || QV.mode !== 'focus' || !QV.all || !QV.ids.length || QV.key !== scopeKey() || !$('#q-focus .card.q')) return;
   const qId = QV.ids[QV.idx], q = QV.byId.get(qId);
-  if (e.key === 'ArrowRight') { e.preventDefault(); gotoIdx(QV.idx + 1); }
-  else if (e.key === 'ArrowLeft') { e.preventDefault(); gotoIdx(QV.idx - 1); }
+  if (e.key === 'ArrowRight') { e.preventDefault(); gotoIdx(QV.idx + 1, { scroll: 'nav' }); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); gotoIdx(QV.idx - 1, { scroll: 'nav' }); }
   else if (e.key === 'Enter') {
     if (t.closest && t.closest('button, a') && !t.closest('.choice')) return;
     e.preventDefault();
-    if (ansOf(qId)) gotoIdx(QV.idx + 1);
+    if (ansOf(qId)) gotoIdx(QV.idx + 1, { scroll: 'nav' });
     else if (!qCheck(qId)) toast('Сначала выберите ответ');
   } else if (/^[1-9]$/.test(e.key)) {
     const c = q && q.Choices[+e.key - 1];
