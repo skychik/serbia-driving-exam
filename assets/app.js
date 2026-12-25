@@ -595,7 +595,10 @@ function progressChanged(qId, kind) {
   if (S.view === 'questions' && QV.all && QV.filter !== 'all' && qId != null) {
     const q = QV.byId.get(qId);
     const keep = q && (qPass[QV.filter] || qPass.all)(q);
-    if (!keep) {
+    // Keep the current result (or retry) visible until the learner leaves it.
+    const reviewing = QV.mode === 'focus' && QV.ids[QV.idx] === qId &&
+      (QV.filter === 'todo' || QV.filter === 'bad');
+    if (!keep && !reviewing) {
       const prevIdx = QV.idx;
       applyQFilter();
       QV.idx = Math.max(0, Math.min(prevIdx, QV.ids.length - 1));
@@ -1348,33 +1351,30 @@ function fillQ() {
     return;
   }
   body.innerHTML = QV.mode === 'focus' ? focusHtml() : listHtml();
-  if (QV.mode === 'focus') scrollJumper(false);
+  if (QV.mode === 'focus') { syncFocusNav(); scrollJumper(false); }
 }
 function jbClass(qId, i) {
   const r = ansOf(qId);
   return 'jb' + (r ? (r.ok ? ' ok' : ' bad') : '') + (isMarked(qId) ? ' mk' : '') + (i === QV.idx ? ' cur' : '');
 }
-function focusNavMidHtml(q, idx, n) {
-  const r = q && ansOf(q.qId);
-  const draft = q ? (QV.draft.get(q.qId) || new Set()) : new Set();
-  if (q && !r && draft.size) {
-    const need = q.ChoicesReq;
-    return `<button class="btn primary q-nav-check" data-action="q-check" data-qid="${q.qId}">${ic('check')}<span>Проверить</span>${need > 1 ? `<i class="btn-count">${draft.size}/${need}</i>` : ''}</button>`;
-  }
-  return `<button class="q-nav-pos" data-action="q-scroll-jumper" title="Перейти к списку номеров вопросов"><b>${idx + 1}</b><span> / ${nf(n)}</span></button>`;
+function checkLabel(count, need) {
+  return `${ic('check')}<span>Проверить</span>${need > 1 ? `<i class="btn-count">${count}/${need}</i>` : ''}`;
 }
 function syncFocusNav() {
   const nav = $('#q-nav');
   if (!nav || !QV.ids.length) return;
   const n = QV.ids.length, i = QV.idx, q = QV.byId.get(QV.ids[i]);
-  const done = !!(q && ansOf(q.qId));
-  const pb = $('[data-action="q-prev"]', nav), nb = $('[data-action="q-next"]', nav), mid = $('#q-nav-mid', nav);
-  if (pb) pb.disabled = i === 0;
-  if (nb) {
-    nb.disabled = i >= n - 1;
-    nb.classList.toggle('primary', done && i < n - 1);
-  }
-  if (mid) mid.innerHTML = focusNavMidHtml(q, i, n);
+  const done = !!ansOf(q.qId);
+  const count = done ? 0 : QV.draft.get(q.qId)?.size || 0;
+  $('[data-action="q-prev"]', nav).disabled = i === 0;
+  $('.q-nav-pos', nav).innerHTML = `<b>${i + 1}</b><span> / ${nf(n)}</span>`;
+  const action = $('.q-nav-action', nav);
+  action.dataset.action = count ? 'q-check' : 'q-next';
+  action.dataset.qid = q.qId;
+  action.disabled = count ? count !== q.ChoicesReq : i === n - 1;
+  action.classList.toggle('primary', count > 0 || (done && i < n - 1));
+  action.innerHTML = count ? checkLabel(count, q.ChoicesReq)
+    : `<span class="q-nav-lbl-full">Следующий</span><span class="q-nav-lbl-short">Далее</span>${ic('arrowR')}`;
 }
 function stickyHeaderOffset() {
   const topbar = $('#topbar'), tabs = $('.tabs');
@@ -1395,7 +1395,6 @@ function scrollToFocusCard(mode) {
 function focusHtml() {
   const n = QV.ids.length;
   const q = QV.byId.get(QV.ids[QV.idx]);
-  const done = !!(q && ansOf(q.qId));
   const cells = QV.ids.map((id, i) => `<button class="${jbClass(id, i)}" data-action="q-jump" data-i="${i}" data-qid="${id}">${i + 1}</button>`).join('');
   return `<div class="jumper-wrap card">
       <div class="jumper-head">
@@ -1407,9 +1406,9 @@ function focusHtml() {
     </div>
     <div id="q-focus">${questionHtml(q, QV.idx + 1, n, true)}</div>
     <nav class="q-nav" id="q-nav" aria-label="Навигация по билетам">
-      <button class="btn" data-action="q-prev"${QV.idx === 0 ? ' disabled' : ''}>${ic('arrowL')}<span class="q-nav-lbl-full">Предыдущий</span><span class="q-nav-lbl-short">Назад</span></button>
-      <div class="q-nav-mid" id="q-nav-mid">${focusNavMidHtml(q, QV.idx, n)}</div>
-      <button class="btn${done && QV.idx < n - 1 ? ' primary' : ''}" data-action="q-next"${QV.idx >= n - 1 ? ' disabled' : ''}><span class="q-nav-lbl-full">Следующий</span><span class="q-nav-lbl-short">Далее</span>${ic('arrowR')}</button>
+      <button class="btn" data-action="q-prev">${ic('arrowL')}<span class="q-nav-lbl-full">Предыдущий</span><span class="q-nav-lbl-short">Назад</span></button>
+      <div class="q-nav-mid"><button class="q-nav-pos" data-action="q-scroll-jumper" title="Перейти к списку номеров вопросов"></button></div>
+      <button class="btn q-nav-action"></button>
     </nav>
     <p class="kbd-hint"><kbd>←</kbd><kbd>→</kbd> листать · <kbd>1</kbd>–<kbd>6</kbd> выбрать · <kbd>Enter</kbd> проверить и дальше · <kbd>B</kbd> закладка · <kbd>T</kbd> перевод</p>`;
 }
@@ -1462,8 +1461,8 @@ function questionHtml(q, num, total, focus) {
   let result = '';
   if (r) {
     result = r.ok
-      ? `<div class="q-result ok">${ic('check')}<span><b>Верно.</b> +${q.Points} ${plural(q.Points, PT_WORDS)}</span></div>`
-      : `<div class="q-result bad">${ic('x')}<span><b>Ошибка.</b> Верные ответы отмечены зелёным.</span><button class="link" data-action="ask" data-type="question" data-id="${q.qId}" data-preset="why">Спросить агента, почему</button></div>`;
+      ? `<div class="q-result ok" role="status">${ic('check')}<span><b>Верно.</b> +${q.Points} ${plural(q.Points, PT_WORDS)}</span></div>`
+      : `<div class="q-result bad" role="alert">${ic('x')}<span><b>Ошибка.</b> Верные ответы отмечены зелёным.</span><button class="link" data-action="ask" data-type="question" data-id="${q.qId}" data-preset="why">Спросить агента, почему</button></div>`;
   }
   const hOpen = focus ? QV.helperSticky : QV.helper.has(q.qId);
   return `<article class="card q${r ? (r.ok ? ' done-ok' : ' done-bad') : ''}" data-qid="${q.qId}" data-num="${num}" data-total="${total}" data-focus="${focus ? 1 : 0}" id="q-${q.qId}">
@@ -1491,7 +1490,7 @@ function questionHtml(q, num, total, focus) {
     </div>
     <div class="q-actions">
       ${r ? `<button class="btn" data-action="q-reset" data-qid="${q.qId}">${ic('refresh')}<span>Сбросить ответ</span></button>`
-        : `<button class="btn primary" data-action="q-check" data-qid="${q.qId}"${sel.size ? '' : ' disabled'}>${ic('check')}<span>Проверить</span>${need > 1 ? `<i class="btn-count">${sel.size}/${need}</i>` : ''}</button>`}
+        : `<button class="btn primary" data-action="q-check" data-qid="${q.qId}"${sel.size === need ? '' : ' disabled'}>${checkLabel(sel.size, need)}</button>`}
       <span class="spacer"></span>
       <button class="btn ghost${hOpen ? ' on' : ''}" data-action="q-helper" data-qid="${q.qId}" aria-expanded="${hOpen}">${ic('bulb')}<span>Словарь и термины вопроса</span></button>
       ${noteBtn('question', q.qId, !!noteOf('questions', q.qId))}
@@ -1542,6 +1541,14 @@ function gotoIdx(i, opts = {}) {
   if (!QV.all || !QV.ids.length) return;
   i = Math.max(0, Math.min(QV.ids.length - 1, i));
   if (QV.mode !== 'focus') { QV.idx = i; QV.page = Math.floor(i / PAGE); fillQ(); window.scrollTo(0, 0); return; }
+  const current = QV.byId.get(QV.ids[QV.idx]);
+  if (i !== QV.idx && !qPass[QV.filter](current)) {
+    // Resolve the destination by ID before removing the reviewed question.
+    applyQFilter(QV.ids[i]);
+    fillQ();
+    if (opts.scroll) scrollToFocusCard(opts.scroll);
+    return;
+  }
   const prev = $('#jumper .cur'); if (prev) prev.classList.remove('cur');
   QV.idx = i;
   const cell = $(`#jumper [data-i="${i}"]`); if (cell) cell.classList.add('cur');
@@ -1572,14 +1579,29 @@ function qChoose(input) {
 }
 function qCheck(qId) {
   const q = QV.byId.get(qId) || S.qIndex.get(qId), d = QV.draft.get(qId);
-  if (!q || !d || !d.size || ansOf(qId)) return false;
+  if (!q || ansOf(qId)) return;
+  if (!d?.size) return toast('Сначала выберите ответ');
+  const remaining = q.ChoicesReq - d.size;
+  if (remaining > 0) {
+    return toast(`Выберите ещё ${remaining} ${plural(remaining, ['ответ', 'ответа', 'ответов'])}.`);
+  }
   const correct = q.Choices.filter(c => c.isCorrect).map(c => c.paId);
   const ok = correct.length === d.size && correct.every(p => d.has(p));
   S.progress.answered[qId] = { sel: [...d], ok, a: q.areaId, s: q.subId, t: Date.now() };
   QV.draft.delete(qId);
   progressChanged(qId, 'answer');
+  const focus = QV.mode === 'focus' && QV.ids[QV.idx] === qId;
+  if (focus && ok && QV.idx + 1 < QV.ids.length) {
+    return gotoIdx(QV.idx + 1, { scroll: 'nav' });
+  }
   refreshQuestion(qId);
-  return true;
+  if (!focus) return;
+  const result = $('#q-focus .q-result');
+  const bottom = $('#q-nav').getBoundingClientRect().top - 12;
+  const rect = result.getBoundingClientRect();
+  if (rect.bottom > bottom || rect.top < stickyHeaderOffset()) {
+    result.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }
 }
 function qReset(qId) {
   S.progress.answered[qId] = { deleted: true, t: Date.now() };
@@ -2429,7 +2451,13 @@ function onClick(e) {
     case 's-clear': S.sv.cat = 'all'; S.sv.search = ''; S.sv.onlyTrap = false; renderMain(); break;
     case 'open-sign': showSign(d.id); break;
     /* questions */
-    case 'q-mode': QV.mode = d.m; LS.set('qmode', QV.mode); $$('[data-action="q-mode"]').forEach(b => b.classList.toggle('on', b.dataset.m === d.m)); QV.page = Math.floor(QV.idx / PAGE); fillQ(); break;
+    case 'q-mode':
+      if (d.m !== QV.mode) applyQFilter();
+      QV.mode = d.m;
+      LS.set('qmode', QV.mode);
+      $$('[data-action="q-mode"]').forEach(b => b.classList.toggle('on', b.dataset.m === d.m));
+      fillQ();
+      break;
     case 'q-filter': QV.filter = d.f; applyQFilter(); updateQChips(); fillQ(); break;
     case 'q-clear': QV.filter = 'all'; QV.search = ''; { const i = $('#q-search'); if (i) i.value = ''; } applyQFilter(); updateQChips(); fillQ(); break;
     case 'q-retry': loadQV(); break;
@@ -2578,7 +2606,7 @@ function onKey(e) {
     if (t.closest && t.closest('button, a')) return;
     e.preventDefault();
     if (ansOf(qId)) gotoIdx(QV.idx + 1, { scroll: 'nav' });
-    else if (!qCheck(qId)) toast('Сначала выберите ответ');
+    else qCheck(qId);
   } else if (/^[1-9]$/.test(e.key)) {
     const choice = $$('#q-focus input[data-action="q-choose"]')[+e.key - 1];
     if (choice && !choice.disabled) {

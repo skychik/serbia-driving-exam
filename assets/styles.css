@@ -512,6 +512,7 @@ a.rule:hover { border-color: var(--accent); color: var(--accent); }
 .q-nav-mid { display: flex; align-items: center; justify-content: center; min-width: 0; }
 .q-nav-pos {
   display: inline-flex; align-items: center; justify-content: center; gap: 2px;
+  white-space: nowrap;
   min-height: 36px; padding: 4px 12px; border-radius: 99px;
   font-size: 13.5px; font-variant-numeric: tabular-nums; color: var(--muted);
   border: 1px solid transparent; transition: background .12s, border-color .12s, color .12s;
@@ -946,6 +947,10 @@ body:has(.q-nav) .toasts { bottom: calc(max(12px, env(safe-area-inset-bottom)) +
   .topbar-right { gap: 4px; }
   .q-nav .btn { padding: 5px 9px; font-size: 12.5px; gap: 4px; }
   .q-nav-pos { padding: 3px 8px; font-size: 12.5px; }
+}
+@media (max-width: 374px) {
+  #q-nav .btn .ic { display: none; }
+  .q-nav-pos { padding-inline: 3px; font-size: 12px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
