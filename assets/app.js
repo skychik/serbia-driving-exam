@@ -412,8 +412,9 @@ function rebuildCustom() {
 function recomputeStats() {
   const markedCnt = Object.values(S.progress.marked || {}).filter(m => m && !m.deleted).length;
   const st = { all: { done: 0, ok: 0 }, area: {}, sub: {}, marked: markedCnt };
-  for (const r of Object.values(S.progress.answered || {})) {
-    if (!r || r.deleted) continue;
+  for (const id of Object.keys(S.progress.answered)) {
+    const r = ansOf(Number(id));
+    if (!r) continue;
     const ok = r === true || !!r.ok;
     st.all.done++; if (ok) st.all.ok++;
     if (r.a) { const x = (st.area[r.a] = st.area[r.a] || { done: 0, ok: 0 }); x.done++; if (ok) x.ok++; }
@@ -538,7 +539,20 @@ async function pollInbox(manual) {
 let inboxReady = false;
 
 /* ───────────────────────── progress ───────────────────────── */
-const ansOf = qId => { const r = S.progress.answered[qId]; return r && !r.deleted ? r : null; };
+function matchesAnswerKey(q, selected) {
+  return selected.size === q.ChoicesReq &&
+    q.Choices.every(c => selected.has(c.paId) === c.isCorrect);
+}
+function ansOf(qId) {
+  const r = S.progress.answered[qId];
+  if (!r || r.deleted) return null;
+  const q = S.qIndex.get(qId);
+  if (!q) return r; // The local server loads questions by topic.
+  // Imported progress may contain a stale verdict or refer to removed choices.
+  if (!Array.isArray(r.sel) || !r.sel.length || !r.sel.every(id => q.Choices.some(c => c.paId === id))) return null;
+  const ok = matchesAnswerKey(q, new Set(r.sel));
+  return ok === r.ok ? r : { ...r, ok };
+}
 const isMarked = qId => { const m = S.progress.marked[qId]; return !!(m && !m.deleted); };
 function mergeProgressMaps(base, inc) {
   const out = Object.assign({}, base || {});
@@ -1595,8 +1609,7 @@ function qCheck(qId) {
   if (remaining > 0) {
     return toast(`Выберите ещё ${remaining} ${plural(remaining, ['ответ', 'ответа', 'ответов'])}.`);
   }
-  const correct = q.Choices.filter(c => c.isCorrect).map(c => c.paId);
-  const ok = correct.length === d.size && correct.every(p => d.has(p));
+  const ok = matchesAnswerKey(q, d);
   S.progress.answered[qId] = { sel: [...d], ok, a: q.areaId, s: q.subId, t: Date.now() };
   QV.draft.delete(qId);
   progressChanged(qId, 'answer');
