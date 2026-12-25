@@ -147,9 +147,9 @@ const PRESETS = [
 const VIEWS = [
   { id: 'terms', label: 'Термины', icon: 'book' },
   { id: 'words', label: 'Словарь слов', icon: 'words' },
-  { id: 'signs', label: 'Знаки', icon: 'sign' },
   { id: 'questions', label: 'Билеты eUprava', icon: 'exam' },
   { id: 'cheats', label: 'Шпаргалки', icon: 'bolt' },
+  { id: 'signs', label: 'Знаки', icon: 'sign' },
   { id: 'inbox', label: 'Вопросы агенту', icon: 'chat' },
 ];
 const CAT_LABEL = { traps: 'Ловушки', verbs: 'Глаголы', nouns: 'Существительные', adj_adv: 'Прилагательные', car: 'Авто и дорога' };
