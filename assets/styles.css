@@ -499,6 +499,7 @@ a.rule:hover { border-color: var(--accent); color: var(--accent); }
 .q-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
 .q-nav {
   position: sticky; bottom: max(12px, env(safe-area-inset-bottom)); z-index: 30;
+  touch-action: manipulation;
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px;
   margin-top: 16px; padding: 8px 10px; border-radius: 14px;
   border: 1px solid var(--line-2);
@@ -750,6 +751,9 @@ body:has(.q-nav) .toasts { bottom: calc(max(12px, env(safe-area-inset-bottom)) +
   body.sb-open #sb-scrim { display: block; position: fixed; inset: 0; z-index: 62; background: rgba(20, 16, 8, .42); }
   body.sb-collapsed .sidebar { display: block; }
   .page { padding: 22px 20px 96px; }
+  /* Keep the tap targets in place when the next question is shorter. */
+  #q-nav { position: fixed; inset-inline: 20px; }
+  #q-focus { padding-bottom: env(safe-area-inset-bottom); }
   .brand-text i { display: none; }
   .ctx-row { flex-direction: column; gap: 12px; }
   .kbd-hint { display: none; }
@@ -851,6 +855,7 @@ body:has(.q-nav) .toasts { bottom: calc(max(12px, env(safe-area-inset-bottom)) +
   .q-actions { gap: 6px; margin-top: 12px; padding-top: 11px; }
   .q-actions .btn span, .card-actions .btn.ghost span { font-size: 12.5px; }
   .q-nav { bottom: max(8px, env(safe-area-inset-bottom)); padding: 6px 8px; gap: 6px; margin-top: 12px; border-radius: 12px; }
+  #q-nav { inset-inline: 12px; }
   .q-nav .btn { min-width: 42px; min-height: 40px; padding: 6px 10px; font-size: 13px; white-space: nowrap; text-align: center; }
   .q-nav-pos { min-height: 38px; padding: 4px 10px; font-size: 12.5px; }
   .q-nav-lbl-full { display: none; }
