@@ -127,6 +127,8 @@ const S = {
   wv: { search: '', cat: 'all', sort: 'freq' },
   sv: { search: '', cat: 'all', mode: 'catalog', onlyTrap: false, revealed: new Set(), order: null },
   iv: { filter: 'pending' },
+  sbFilter: '',
+  cheatIdx: 0,
 };
 const PAGE = 25;
 const QV = {
@@ -754,10 +756,12 @@ function parseHash() {
   return out;
 }
 function applyRoute(r) {
+  cancelCheatScrollLock();
   S.areaId = r.areaId; S.subId = r.subId || null; S.view = r.view;
   if (S.areaId !== 'ALL') S.expanded.add(S.areaId);
 }
 function go(p, opts = {}) {
+  cancelCheatScrollLock();
   const before = scopeKey();
   if ('areaId' in p) {
     S.areaId = p.areaId; S.subId = p.subId || null;
@@ -811,6 +815,41 @@ function refreshTopbar() {
 }
 
 /* ───────────────────────── sidebar ───────────────────────── */
+function sidebarAreasHtml() {
+  const raw = String(S.sbFilter || '').trim(), q = norm(raw), tot = S.totalQ;
+  if (!q) {
+    return `<button class="area-all${S.areaId === 'ALL' ? ' active' : ''}" data-action="go-area" data-area="ALL">
+        <span class="area-num">∑</span><span class="area-name">Все области</span><span class="count">${nf(tot)}</span>
+      </button>
+      ${S.areas.map(a => areaItem(a)).join('')}`;
+  }
+  const isAreaNum = /^\d+$/.test(raw);
+  const isSubNum = /^\d+\.\d*$/.test(raw);
+  const numVal = isAreaNum ? Number(raw) : null;
+  const subParts = isSubNum ? raw.split('.') : null;
+  const matchSubNo = no => {
+    if (!isSubNum) return false;
+    const [aPart, sPart] = String(no).split('.');
+    if (Number(aPart) !== Number(subParts[0])) return false;
+    return !subParts[1] || (sPart && sPart.startsWith(subParts[1]));
+  };
+  const items = [];
+  for (const a of S.areas) {
+    const aHit = isAreaNum
+      ? a.order === numVal
+      : (!isSubNum && norm(a.name_cyr + ' ' + ruLookup(a.name_cyr)).includes(q));
+    const subHits = a.subcategories.filter(s => (isSubNum
+      ? matchSubNo(s.no)
+      : (!isAreaNum && norm(s.name_cyr + ' ' + ruLookup(s.name_cyr)).includes(q))));
+    if (aHit || subHits.length) items.push(areaItem(a, aHit ? a.subcategories : subHits, true));
+  }
+  return items.length ? items.join('') : `<p class="sb-empty">Нет тем по запросу «${esc(raw)}»</p>`;
+}
+function fillSidebarAreas() {
+  const el = $('#sb-areas');
+  if (el) el.innerHTML = sidebarAreasHtml();
+}
+const fillSidebarAreasSoon = debounce(fillSidebarAreas, 100);
 function renderSidebar() {
   const sb = $('#sidebar'); if (!sb || S.mode === 'boot') return;
   const st = S.stats, tot = S.totalQ, done = st.all.done, bad = done - st.all.ok;
@@ -822,18 +861,15 @@ function renderSidebar() {
       ${bar(st.all.ok, bad, tot, `Решено ${done} из ${tot}`)}
       <div class="sb-legend"><span class="lg ok">верно ${nf(st.all.ok)}</span><span class="lg bad">ошибок ${nf(bad)}</span><span class="lg mk">закладок ${nf(st.marked)}</span></div>
     </div>
-    <nav class="areas" aria-label="Области экзамена">
-      <button class="area-all${S.areaId === 'ALL' ? ' active' : ''}" data-action="go-area" data-area="ALL">
-        <span class="area-num">∑</span><span class="area-name">Все области</span><span class="count">${nf(tot)}</span>
-      </button>
-      ${S.areas.map(areaItem).join('')}
-    </nav>
+    <label class="sb-search">${ic('search')}<input id="sb-filter" type="search" placeholder="Найти область или тему…" value="${esc(S.sbFilter)}" autocomplete="off" aria-label="Фильтр областей и тем"></label>
+    <nav class="areas" id="sb-areas" aria-label="Области экзамена">${sidebarAreasHtml()}</nav>
     <p class="sb-foot">14 областей · 89 подобластей в порядке eUprava. Метка «лекция» — тема без экзаменационных вопросов.</p>`;
 }
-function areaItem(a) {
+function areaItem(a, forceSubs, forceOpen) {
   const st = S.stats.area[a.id] || { done: 0, ok: 0 };
-  const open = S.expanded.has(a.id), active = S.areaId === a.id, lecture = !a.questionCount;
+  const open = forceOpen || S.expanded.has(a.id), active = S.areaId === a.id, lecture = !a.questionCount;
   const name = sr(a.name_cyr), nameRu = ruOf(a.name_cyr);
+  const subs = forceSubs || a.subcategories;
   return `<div class="area${active ? ' active' : ''}${active && !S.subId ? ' exact' : ''}${open ? ' open' : ''}${lecture ? ' lecture' : ''}">
     <div class="area-row">
       <button class="area-btn" data-action="go-area" data-area="${a.id}" title="${esc(nameRu ? name + ' — ' + nameRu : name)}">
@@ -841,10 +877,10 @@ function areaItem(a) {
         <span class="area-names"><span class="area-name sr" lang="${L()}">${esc(name)}</span>${nameRu ? `<span class="tr-ru sb-ru">${esc(nameRu)}</span>` : ''}</span>
         ${lecture ? '<span class="tag lecture" title="В eUprava нет вопросов по этой области — только лекционный материал">лекция</span>' : `<span class="count">${nf(a.questionCount)}</span>`}
       </button>
-      <button class="area-toggle" data-action="toggle-area" data-area="${a.id}" aria-expanded="${open}" aria-label="${open ? 'Свернуть' : 'Показать'} подобласти (${a.subcategories.length})">${ic('chevR')}</button>
+      ${forceOpen ? '' : `<button class="area-toggle" data-action="toggle-area" data-area="${a.id}" aria-expanded="${open}" aria-label="${open ? 'Свернуть' : 'Показать'} подобласти (${a.subcategories.length})">${ic('chevR')}</button>`}
     </div>
     ${lecture ? '' : `<div class="area-progress">${bar(st.ok, st.done - st.ok, a.questionCount)}<span>${st.done}/${a.questionCount}</span></div>`}
-    ${open ? `<ul class="subs">${a.subcategories.map(subItem).join('')}</ul>` : ''}
+    ${open ? `<ul class="subs">${subs.map(subItem).join('')}</ul>` : ''}
   </div>`;
 }
 function subItem(s) {
@@ -943,6 +979,7 @@ function renderMain() {
   else if (S.view === 'words') fillWords();
   else if (S.view === 'signs') fillSigns();
   else if (S.view === 'questions') afterQuestions();
+  else if (S.view === 'cheats') syncCheatNav();
   else if (S.view === 'inbox') markSeen();
 }
 /* Re-render without losing scroll or the user's place (used after background updates). */
@@ -1564,20 +1601,92 @@ async function jumpToQuestion(qId, areaId, subId) {
 }
 
 /* ───────────────────────── view: cheat sheets ───────────────────────── */
+let cheatScrollLockUntil = 0;
+let cheatLockTimer = 0;
+function cancelCheatScrollLock() {
+  cheatScrollLockUntil = 0;
+  if (cheatLockTimer) { clearTimeout(cheatLockTimer); cheatLockTimer = 0; }
+}
+function jumpToCheat(idOrIdx) {
+  const sheets = window.CHEATS || [];
+  const idx = typeof idOrIdx === 'number' ? idOrIdx : sheets.findIndex(c => c.id === idOrIdx);
+  if (idx < 0 || idx >= sheets.length) return;
+  const target = document.getElementById('cheat-' + sheets[idx].id);
+  if (!target) return;
+  cancelCheatScrollLock();
+  S.cheatIdx = idx;
+  updateCheatNavUi(idx);
+  const y = Math.max(0, window.scrollY + target.getBoundingClientRect().top - stickyHeaderOffset());
+  const far = Math.abs(y - window.scrollY) > window.innerHeight * 1.5;
+  const delay = far ? 120 : 650;
+  cheatScrollLockUntil = Date.now() + delay;
+  cheatLockTimer = setTimeout(() => { cheatScrollLockUntil = 0; cheatLockTimer = 0; syncCheatNav(); }, delay + 40);
+  window.scrollTo({ top: y, behavior: far ? 'auto' : 'smooth' });
+  target.classList.remove('flash');
+  void target.offsetWidth;
+  target.classList.add('flash');
+}
+function updateCheatNavUi(idx) {
+  const sheets = window.CHEATS || [];
+  if (!sheets.length) return;
+  idx = Math.max(0, Math.min(sheets.length - 1, idx));
+  S.cheatIdx = idx;
+  const sel = $('#cheat-picker');
+  if (sel && sel.value !== sheets[idx].id) sel.value = sheets[idx].id;
+  const pb = $('[data-action="cheat-prev"]'), nb = $('[data-action="cheat-next"]');
+  if (pb) pb.disabled = idx === 0;
+  if (nb) nb.disabled = idx >= sheets.length - 1;
+  $$('.cheat-toc [data-action="cheat-jump"]').forEach((b, i) => b.classList.toggle('on', i === idx));
+}
+function syncCheatNav() {
+  if (S.view !== 'cheats' || Date.now() < cheatScrollLockUntil) return;
+  const sheets = window.CHEATS || [];
+  if (!sheets.length) return;
+  const atBottom = window.scrollY > 0 && (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4);
+  if (atBottom) { updateCheatNavUi(sheets.length - 1); return; }
+  const cut = stickyHeaderOffset() + 28;
+  let best = 0;
+  for (let i = 0; i < sheets.length; i++) {
+    const el = document.getElementById('cheat-' + sheets[i].id);
+    if (el && el.getBoundingClientRect().top <= cut) best = i;
+  }
+  updateCheatNavUi(best);
+}
+function cheatCellHtml(cell, k, t) {
+  const cols = t.cols || [];
+  const empty = !String(cell || '').trim();
+  if (!k) {
+    const leadSr = cell.startsWith('{{');
+    const shortLead = String(cell || '').trim().length <= 3;
+    const showLabel = !!cols[0] && (!!t.leadLabel || shortLead);
+    const labelHtml = showLabel ? `<span class="cell-k${shortLead ? ' inline' : ''}">${rich(cols[0])}</span>${shortLead ? ' ' : ''}` : '';
+    return `<th scope="row"${leadSr ? ' class="lead-sr"' : ''}>${labelHtml}${rich(cell)}</th>`;
+  }
+  return `<td${empty ? ' class="cell-empty"' : ''}><span class="cell-k">${rich(cols[k] || '')}</span><div class="cell-v">${rich(cell)}</div></td>`;
+}
 function cheatsView() {
   const sheets = window.CHEATS || [];
   if (!sheets.length) return emptyState('Шпаргалки не загружены', 'Файл assets/cheatsheets.js не найден.');
-  return `<nav class="cheat-toc" aria-label="Шпаргалки">${sheets.map((c, i) => `<button class="chip" data-action="cheat-jump" data-id="${esc(c.id)}"><span class="mono">${String(i + 1).padStart(2, '0')}</span>${esc(c.short || c.title)}</button>`).join('')}</nav>
+  const idx = Math.max(0, Math.min(sheets.length - 1, S.cheatIdx || 0));
+  return `<nav class="cheat-toc" aria-label="Шпаргалки">${sheets.map((c, i) => `<button class="chip${i === idx ? ' on' : ''}" data-action="cheat-jump" data-id="${esc(c.id)}"><span class="mono">${String(i + 1).padStart(2, '0')}</span>${esc(c.short || c.title)}</button>`).join('')}</nav>
     <div class="cheats">${sheets.map((c, i) => `<section class="card cheat" id="cheat-${esc(c.id)}">
       <header class="cheat-head">
         <span class="cheat-no">${String(i + 1).padStart(2, '0')}</span>
         <div><h2>${rich(c.title)}</h2>${c.lead ? `<p class="cheat-lead">${rich(c.lead)}</p>` : ''}</div>
         ${c.law ? `<a class="rule" href="${esc(S.lawUrl + (c.clan ? '#clan_' + c.clan : ''))}" target="_blank" rel="noopener">${ic('scale')}<span>${esc(c.law)}</span>${ic('ext')}</a>` : ''}
       </header>
-      ${(c.tables || []).map(t => `<div class="table-wrap">${t.caption ? `<div class="table-cap">${rich(t.caption)}</div>` : ''}<table class="cheat-table"><thead><tr>${t.cols.map(h => `<th>${rich(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.map((cell, k) => `<${k ? 'td' : `th scope="row"${cell.startsWith('{{') ? ' class="lead-sr"' : ''}`}>${rich(cell)}</${k ? 'td' : 'th'}>`).join('')}</tr>`).join('')}</tbody></table></div>`).join('')}
+      ${(c.tables || []).map(t => `<div class="table-wrap">${t.caption ? `<div class="table-cap">${rich(t.caption)}</div>` : ''}<table class="cheat-table"><thead><tr>${t.cols.map(h => `<th>${rich(h)}</th>`).join('')}</tr></thead><tbody>${t.rows.map(r => `<tr>${r.map((cell, k) => cheatCellHtml(cell, k, t)).join('')}</tr>`).join('')}</tbody></table></div>`).join('')}
       ${c.remember ? `<div class="callout etym"><div class="callout-h">${ic('bulb')}<span>Как запомнить</span></div><div class="callout-b">${rich(c.remember)}</div></div>` : ''}
       ${c.refs && c.refs.length ? `<div class="cheat-refs"><span>Проверьте себя на билетах:</span>${c.refs.map(qref).join('')}</div>` : ''}
-    </section>`).join('')}</div>`;
+    </section>`).join('')}</div>
+    <nav class="q-nav cheat-nav" id="cheat-nav" aria-label="Навигация по темам шпаргалок">
+      <button class="btn" data-action="cheat-prev"${idx === 0 ? ' disabled' : ''} aria-label="Предыдущая тема">${ic('arrowL')}<span class="q-nav-lbl-full">Предыдущая</span></button>
+      <label class="cheat-pick-wrap">
+        <select id="cheat-picker" aria-label="Перейти к теме шпаргалки">${sheets.map((c, i) => `<option value="${esc(c.id)}"${i === idx ? ' selected' : ''}>${String(i + 1).padStart(2, '0')}/${sheets.length} · ${esc(c.short || c.title)}</option>`).join('')}</select>
+        ${ic('chevD', 'cheat-pick-chev')}
+      </label>
+      <button class="btn" data-action="cheat-next"${idx >= sheets.length - 1 ? ' disabled' : ''} aria-label="Следующая тема"><span class="q-nav-lbl-full">Следующая</span>${ic('arrowR')}</button>
+    </nav>`;
 }
 
 /* ───────────────────────── view: inbox ───────────────────────── */
@@ -2346,7 +2455,9 @@ function onClick(e) {
     case 'lb-close': if (e.target === el || el.tagName === 'BUTTON') closeLightbox(); else if (!e.target.closest('.lb-bar') && e.target.tagName !== 'IMG') closeLightbox(); break;
     case 'lb-zoom': e.stopPropagation(); el.classList.toggle('zoomed'); el.parentElement.classList.toggle('zoomed'); break;
     /* cheats */
-    case 'cheat-jump': { const t = document.getElementById('cheat-' + d.id); if (t) flash(t), t.scrollIntoView({ block: 'start' }); break; }
+    case 'cheat-jump': jumpToCheat(d.id); break;
+    case 'cheat-prev': jumpToCheat(S.cheatIdx - 1); break;
+    case 'cheat-next': jumpToCheat(S.cheatIdx + 1); break;
     /* drawer */
     case 'ask': openDrawer(ctxFor(d.type, d.id), 'ask', d.preset); break;
     case 'note': openDrawer(ctxFor(d.type, d.id), 'note'); break;
@@ -2396,6 +2507,7 @@ function onInput(e) {
   const t = e.target;
   if (t.id === 'd-text') { D.text = t.value; const b = $('#d-send'); if (b) b.disabled = !(D.presets.size || D.text.trim()); return; }
   if (t.id === 'd-note') { D.note = t.value; return; }
+  if (t.id === 'sb-filter') { S.sbFilter = t.value; fillSidebarAreasSoon(); return; }
   if (onSearchInput[t.id]) onSearchInput[t.id](t.value);
 }
 function onChange(e) {
@@ -2403,6 +2515,7 @@ function onChange(e) {
   if (t.id === 'import-file' && t.files[0]) importJson(t.files[0]);
   if (t.id === 'fallback-files' && t.files.length) bootFromFiles(t.files);
   if (t.id === 'jump-n') { const n = parseInt(t.value, 10); if (n >= 1) gotoIdx(n - 1, { scroll: 'nav' }); t.value = ''; }
+  if (t.id === 'cheat-picker' && t.value) jumpToCheat(t.value);
 }
 function onSubmit(e) {
   if (e.target.id !== 'modal') return;
@@ -2519,7 +2632,12 @@ function start(bundle, mode) {
   history.replaceState(null, '', hashOf());
   render();
   syncInert();
-  window.addEventListener('resize', debounce(syncInert, 150));
+  window.addEventListener('resize', debounce(() => { syncInert(); syncCheatNav(); }, 150));
+  let cheatScrollRaf = 0;
+  window.addEventListener('scroll', () => {
+    if (S.view !== 'cheats' || cheatScrollRaf) return;
+    cheatScrollRaf = requestAnimationFrame(() => { cheatScrollRaf = 0; syncCheatNav(); });
+  }, { passive: true });
   inboxReady = true;
   if (mode === 'server') {
     if (S.outbox.length) pollInbox();
