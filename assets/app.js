@@ -1441,6 +1441,8 @@ function questionHtml(q, num, total, focus) {
   const showSub = !S.subId && sub;
   const subRu = showSub ? ruOf(sub.name_cyr) : '';
   const qRu = ruOf(q.Text);
+  const need = q.ChoicesReq;
+  const multi = need > 1;
   const choices = q.Choices.map((c, i) => {
     const on = sel.has(c.paId);
     const cRu = ruOf(c.Text);
@@ -1451,8 +1453,11 @@ function questionHtml(q, num, total, focus) {
       else if (c.isCorrect) { cls += ' is-missed'; mark = ic('check'); }
       else cls += ' is-dim';
     } else if (on) cls += ' on';
-    return `<li><button class="${cls}" data-action="q-choose" data-qid="${q.qId}" data-pa="${c.paId}" aria-pressed="${on}"${r ? ' disabled' : ''}>
-      <span class="choice-key">${i + 1}</span><span class="choice-col"><span class="choice-text sr" lang="${L()}">${esc(sr(c.Text, c.Text_lat).trim())}</span>${cRu ? `<span class="tr-ru choice-ru">${esc(cRu)}</span>` : ''}</span><span class="choice-mark">${mark}</span></button></li>`;
+    return `<label class="${cls}">
+      <input type="${multi ? 'checkbox' : 'radio'}" name="answer-${q.qId}" data-action="q-choose" data-qid="${q.qId}" data-pa="${c.paId}"${on ? ' checked' : ''}${r ? ' disabled' : ''}>
+      <span class="choice-col"><span class="choice-text sr" lang="${L()}">${esc(sr(c.Text, c.Text_lat).trim())}</span>${cRu ? `<span class="tr-ru choice-ru">${esc(cRu)}</span>` : ''}</span>
+      ${!r && focus ? `<kbd class="choice-key" aria-hidden="true">${i + 1}</kbd>` : `<span class="choice-mark">${mark}</span>`}
+    </label>`;
   }).join('');
   let result = '';
   if (r) {
@@ -1461,14 +1466,13 @@ function questionHtml(q, num, total, focus) {
       : `<div class="q-result bad">${ic('x')}<span><b>Ошибка.</b> Верные ответы отмечены зелёным.</span><button class="link" data-action="ask" data-type="question" data-id="${q.qId}" data-preset="why">Спросить агента, почему</button></div>`;
   }
   const hOpen = focus ? QV.helperSticky : QV.helper.has(q.qId);
-  const need = q.ChoicesReq;
   return `<article class="card q${r ? (r.ok ? ' done-ok' : ' done-bad') : ''}" data-qid="${q.qId}" data-num="${num}" data-total="${total}" data-focus="${focus ? 1 : 0}" id="q-${q.qId}">
     <header class="q-head">
       <div class="q-meta">
         <span class="q-num">№ ${num}<i> из ${nf(total)}</i></span>
         <span class="tag mono" title="Официальный идентификатор вопроса в eUprava">qId ${q.qId}</span>
         <span class="tag pts p${q.Points}">${q.Points} ${plural(q.Points, PT_WORDS)}</span>
-        <span class="tag need${need > 1 ? ' multi' : ''}">${need === 1 ? 'один ответ' : `выберите ${need} ${plural(need, ['ответ', 'ответа', 'ответов'])}`}</span>
+        ${multi ? `<span class="tag need multi" id="q-need-${q.qId}">Выберите ${need} ${plural(need, ['ответ', 'ответа', 'ответов'])}</span>` : ''}
       </div>
       <div class="q-head-actions">
         <button class="ru-btn sm${S.showRu ? ' on' : ''}" data-action="toggle-ru" aria-pressed="${S.showRu}" title="${S.showRu ? 'Скрыть перевод на русский (T)' : 'Показать перевод на русский (T)'}">РУ</button>
@@ -1478,11 +1482,11 @@ function questionHtml(q, num, total, focus) {
     ${showSub ? `<button class="q-sub" data-action="go-sub" data-area="${sub.areaId}" data-sub="${sub.id}" data-view="questions"><span class="mono">${sub.no}</span><span class="q-sub-col"><span class="sr" lang="${L()}">${esc(clip(sr(sub.name_cyr), 90))}</span>${subRu ? `<span class="tr-ru q-sub-ru">${esc(clip(subRu, 110))}</span>` : ''}</span></button>` : ''}
     <div class="q-body${q.imageUrl ? ' has-img' : ''}">
     <div class="q-text-wrap">
-      <h2 class="q-text sr" lang="${L()}">${esc(sr(q.Text, q.Text_lat).trim())}</h2>
+      <h2 class="q-text sr" id="q-text-${q.qId}" lang="${L()}">${esc(sr(q.Text, q.Text_lat).trim())}</h2>
       ${qRu ? `<p class="tr-ru q-text-ru">${esc(qRu)}</p>` : ''}
     </div>
     ${q.imageUrl ? `<figure class="q-fig"><button class="q-img-btn" data-action="zoom" data-src="${esc(q.imageUrl)}" data-qid="${q.qId}" title="Увеличить"><img class="q-image" src="${esc(q.imageUrl)}" alt="Иллюстрация eUprava к вопросу ${q.qId}" loading="lazy" referrerpolicy="no-referrer"></button><figcaption>Официальная иллюстрация eUprava · нажмите, чтобы увеличить</figcaption></figure>` : ''}
-    <ol class="choices">${choices}</ol>
+    <div class="choices" role="${multi ? 'group' : 'radiogroup'}" aria-labelledby="q-text-${q.qId}"${multi ? ` aria-describedby="q-need-${q.qId}"` : ''}>${choices}</div>
     ${result}
     </div>
     <div class="q-actions">
@@ -1550,15 +1554,20 @@ function gotoIdx(i, opts = {}) {
   scrollJumper(true);
   if (opts.scroll) scrollToFocusCard(opts.scroll);
 }
-function qChoose(qId, paId) {
+function qChoose(input) {
+  const qId = +input.dataset.qid, paId = +input.dataset.pa;
   const q = QV.byId.get(qId) || S.qIndex.get(qId);
   if (!q || ansOf(qId)) return;
   let d = QV.draft.get(qId);
   if (!d) { d = new Set(); QV.draft.set(qId, d); }
-  if (d.has(paId)) d.delete(paId);
+  if (!input.checked) d.delete(paId);
   else if (q.ChoicesReq === 1) { d.clear(); d.add(paId); }
   else if (d.size < q.ChoicesReq) d.add(paId);
-  else { toast(`В этом вопросе нужно выбрать ${q.ChoicesReq} ${plural(q.ChoicesReq, ['ответ', 'ответа', 'ответов'])}. Снимите один, чтобы заменить.`); return; }
+  else {
+    input.checked = false;
+    toast(`В этом вопросе нужно выбрать ${q.ChoicesReq} ${plural(q.ChoicesReq, ['ответ', 'ответа', 'ответов'])}. Снимите один, чтобы заменить.`);
+    return;
+  }
   refreshQuestion(qId);
 }
 function qCheck(qId) {
@@ -2439,7 +2448,6 @@ function onClick(e) {
       break;
     }
     case 'q-page': QV.page = Math.max(0, +d.p); QV.idx = QV.page * PAGE; fillQ(); $('#view').scrollIntoView({ block: 'start' }); break;
-    case 'q-choose': qChoose(+d.qid, +d.pa); break;
     case 'q-check': qCheck(+d.qid); break;
     case 'q-reset': qReset(+d.qid); break;
     case 'q-mark': qMark(+d.qid); break;
@@ -2512,6 +2520,7 @@ function onInput(e) {
 }
 function onChange(e) {
   const t = e.target;
+  if (t.dataset.action === 'q-choose') qChoose(t);
   if (t.id === 'import-file' && t.files[0]) importJson(t.files[0]);
   if (t.id === 'fallback-files' && t.files.length) bootFromFiles(t.files);
   if (t.id === 'jump-n') { const n = parseInt(t.value, 10); if (n >= 1) gotoIdx(n - 1, { scroll: 'nav' }); t.value = ''; }
@@ -2532,7 +2541,7 @@ function onSubmit(e) {
   if (modalSubmit) modalSubmit(v);
 }
 function onKey(e) {
-  const t = e.target, typing = t.matches && t.matches('input, textarea, select, [contenteditable]');
+  const t = e.target, typing = t.matches && t.matches('input:not([data-action="q-choose"]), textarea, select, [contenteditable]');
   if (e.key === 'Escape') {
     if ($('#lightbox-root').firstChild) return closeLightbox();
     if ($('#modal')) return closeModal();
@@ -2562,17 +2571,21 @@ function onKey(e) {
   if (e.key === '/') { e.preventDefault(); $('#gsearch-input').focus(); return; }
   if (e.key === 't' || e.key === 'T' || e.key === 'е' || e.key === 'Е') { e.preventDefault(); toggleRu(); return; }
   if (S.view !== 'questions' || QV.mode !== 'focus' || !QV.all || !QV.ids.length || QV.key !== scopeKey() || !$('#q-focus .card.q')) return;
-  const qId = QV.ids[QV.idx], q = QV.byId.get(qId);
+  const qId = QV.ids[QV.idx];
   if (e.key === 'ArrowRight') { e.preventDefault(); gotoIdx(QV.idx + 1, { scroll: 'nav' }); }
   else if (e.key === 'ArrowLeft') { e.preventDefault(); gotoIdx(QV.idx - 1, { scroll: 'nav' }); }
   else if (e.key === 'Enter') {
-    if (t.closest && t.closest('button, a') && !t.closest('.choice')) return;
+    if (t.closest && t.closest('button, a')) return;
     e.preventDefault();
     if (ansOf(qId)) gotoIdx(QV.idx + 1, { scroll: 'nav' });
     else if (!qCheck(qId)) toast('Сначала выберите ответ');
   } else if (/^[1-9]$/.test(e.key)) {
-    const c = q && q.Choices[+e.key - 1];
-    if (c) { e.preventDefault(); qChoose(qId, c.paId); }
+    const choice = $$('#q-focus input[data-action="q-choose"]')[+e.key - 1];
+    if (choice && !choice.disabled) {
+      e.preventDefault();
+      choice.focus({ preventScroll: true });
+      choice.click();
+    }
   } else if (e.key === 'b' || e.key === 'B' || e.key === 'и' || e.key === 'И') qMark(qId);
 }
 
