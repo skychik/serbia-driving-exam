@@ -451,7 +451,6 @@ a.rule:hover { border-color: var(--accent); color: var(--accent); }
 .q-img-btn { display: block; border-radius: 11px; overflow: hidden; border: 1px solid var(--line); background: #fff; cursor: zoom-in; max-width: 100%; }
 .q-img-btn:hover { border-color: var(--ink-2); }
 .q-image { display: block; max-width: 100%; max-height: 400px; min-height: 60px; min-width: 120px; object-fit: contain; }
-.q-fig figcaption { margin-top: 6px; font-size: 12px; color: var(--muted); }
 .img-fail { display: flex; align-items: center; gap: 9px; padding: 14px; border: 1px dashed var(--line-2); border-radius: 10px; font-size: 13.5px; color: var(--muted); }
 .choices { margin-top: 18px; display: grid; gap: 8px; max-width: 760px; }
 .choice { display: grid; grid-template-columns: 22px minmax(0, 1fr) 22px; align-items: start; gap: 12px; width: 100%; padding: 12px 14px; border-radius: 11px; border: 1px solid var(--line); background: var(--surface); transition: border-color .12s, background .12s; }

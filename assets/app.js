@@ -1484,7 +1484,7 @@ function questionHtml(q, num, total, focus) {
       <h2 class="q-text sr" id="q-text-${q.qId}" lang="${L()}">${esc(sr(q.Text, q.Text_lat).trim())}</h2>
       ${qRu ? `<p class="tr-ru q-text-ru">${esc(qRu)}</p>` : ''}
     </div>
-    ${q.imageUrl ? `<figure class="q-fig"><button class="q-img-btn" data-action="zoom" data-src="${esc(q.imageUrl)}" data-qid="${q.qId}" title="Увеличить"><img class="q-image" src="${esc(q.imageUrl)}" alt="Иллюстрация eUprava к вопросу ${q.qId}" loading="lazy" referrerpolicy="no-referrer"></button><figcaption>Официальная иллюстрация eUprava · нажмите, чтобы увеличить</figcaption></figure>` : ''}
+    ${q.imageUrl ? `<figure class="q-fig"><button class="q-img-btn" data-action="zoom" data-src="${esc(q.imageUrl)}" data-qid="${q.qId}" title="Увеличить"><img class="q-image" src="${esc(q.imageUrl)}" alt="Иллюстрация eUprava к вопросу ${q.qId}" loading="lazy" referrerpolicy="no-referrer"></button></figure>` : ''}
     <div class="choices" role="${multi ? 'group' : 'radiogroup'}" aria-labelledby="q-text-${q.qId}"${multi ? ` aria-describedby="q-need-${q.qId}"` : ''}>${choices}</div>
     ${result}
     </div>
