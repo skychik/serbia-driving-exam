@@ -1469,9 +1469,9 @@ function questionHtml(q, num, total, focus) {
     <header class="q-head">
       <div class="q-meta">
         <span class="q-num">№ ${num}<i> из ${nf(total)}</i></span>
-        <span class="tag mono" title="Официальный идентификатор вопроса в eUprava">qId ${q.qId}</span>
         <span class="tag pts p${q.Points}">${q.Points} ${plural(q.Points, PT_WORDS)}</span>
         ${multi ? `<span class="tag need multi" id="q-need-${q.qId}">Выберите ${need} ${plural(need, ['ответ', 'ответа', 'ответов'])}</span>` : ''}
+        <span class="q-id" title="Официальный идентификатор вопроса в eUprava">qId ${q.qId}</span>
       </div>
       <div class="q-head-actions">
         <button class="ru-btn sm${S.showRu ? ' on' : ''}" data-action="toggle-ru" aria-pressed="${S.showRu}" title="${S.showRu ? 'Скрыть перевод на русский (T)' : 'Показать перевод на русский (T)'}">РУ</button>
