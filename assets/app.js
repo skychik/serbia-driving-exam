@@ -112,7 +112,7 @@ const S = {
   theme: LS.get('theme', 'light'),
   showRu: LS.get('showRu', false),
   ruMap: null, ruPromise: null, ruGen: 0,
-  areaId: 'ALL', subId: null, view: 'terms',
+  areaId: 'ALL', subId: null, view: 'terms', openTitle: null,
   areas: [], areaById: {}, subById: {}, totalQ: 0,
   terms: [], words: [], wordCats: [], signs: [], signCats: [], signById: new Map(),
   lawUrl: 'https://www.paragraf.rs/propisi/zakon_o_bezbednosti_saobracaja_na_putevima.html',
@@ -923,37 +923,41 @@ function contextHeader() {
   const crumbs = [`<button class="crumb" data-action="go-area" data-area="ALL">Все области</button>`];
   if (a) crumbs.push(`<button class="crumb" data-action="go-area" data-area="${a.id}">Область ${a.order} из 14</button>`);
   if (s) crumbs.push(`<span class="crumb cur">Подобласть ${s.no}</span>`);
-  // Official subarea names can be a paragraph long: "Title (long list)" or a long comma-separated list.
   const full = s ? s.name_cyr : a ? a.name_cyr : '';
-  const cutParen = full.indexOf('(');
-  let main = full, desc = '';
-  if (full.length > 80 && cutParen > 12) {
-    main = full.slice(0, cutParen).trim();
-    desc = full.slice(cutParen).trim().replace(/^\(/, '').replace(/\)$/, '');
-  } else if (full.length > 140) {
-    const cutComma = full.indexOf(',', 45);
-    const cutAt = cutComma > 0 && cutComma < 120 ? cutComma : full.lastIndexOf(' ', 110);
-    if (cutAt > 20) {
-      main = full.slice(0, cutAt).trim() + '…';
-      desc = full;
-    }
-  }
-  const title = a ? srH(main) : 'Все области экзамена';
   const fullRu = a ? ruOf(full) : '';
+  const title = a
+    ? `<h1 class="ctx-title ctx-topic${full.length > 64 ? ' long' : ''}">${srH(full)}${fullRu ? `<span class="tr-ru ctx-title-ru">${esc(fullRu)}</span>` : ''}</h1>`
+    : '<h1 class="ctx-title ru">Все области экзамена</h1>';
   const lecture = !scopeQCount();
   const type = s ? 'subarea' : 'area', id = s ? s.id : a ? a.id : '';
   const nkey = s ? 's' + s.id : a ? 'a' + a.id : '';
   const actions = a ? `<div class="ctx-actions">${askBtn(type, id)}${noteBtn(type, id, !!noteOf('subareas', nkey))}</div>` : '';
   return `<header class="ctx">
     <nav class="crumbs" aria-label="Путь">${crumbs.join(`<span class="crumb-sep">${ic('chevR')}</span>`)}</nav>
-    <div class="ctx-row"><h1 class="ctx-title${a ? '' : ' ru'}${main.length > 64 ? ' long' : ''}">${title}</h1>${actions}</div>
-    ${desc ? `<button class="ctx-desc sr" lang="${L()}" data-action="toggle-desc" title="Показать или свернуть полное название">${esc(sr(desc))}</button>` : ''}
-    ${fullRu ? `<p class="tr-ru ctx-title-ru">${esc(fullRu)}</p>` : ''}
+    <div class="ctx-row">${title}${actions}</div>
     <div id="scope-stats">${scopeStatsHtml()}</div>
     ${lecture ? `<div class="lecture-note">${ic('book')}<span><b>Лекционная тема.</b> В официальной базе eUprava по ней 0 экзаменационных вопросов. Термины и слова остаются полезными, а билеты ищите в соседних темах.</span></div>` : ''}
     ${a ? noteBlock('subareas', nkey, type, id) + agentBlocks(type, id) : ''}
   </header>`;
 }
+function syncTopicTitle() {
+  const title = $('.ctx-topic');
+  if (!title) return;
+  const button = $('button', title);
+  const long = $$('.sr, .ctx-title-ru', title).some(el =>
+    el.scrollHeight > 2 * parseFloat(getComputedStyle(el).lineHeight) + 1);
+  if (long && !button) {
+    const toggle = document.createElement('button');
+    toggle.dataset.action = 'toggle-title';
+    toggle.setAttribute('aria-expanded', String(S.openTitle === scopeKey()));
+    toggle.append(...title.children);
+    toggle.insertAdjacentHTML('beforeend', ic('chevD'));
+    title.append(toggle);
+  } else if (!long && button) {
+    title.replaceChildren(...$$('span', button));
+  }
+}
+const titleObserver = window.ResizeObserver && new ResizeObserver(syncTopicTitle);
 function tabsBar() {
   const counts = { terms: scopeTerms().length, words: scopeWords().length, signs: S.signs.length, questions: scopeQCount() };
   const p = pendingCount(), an = answeredCount();
@@ -974,6 +978,12 @@ function renderMain() {
   const m = $('#main');
   const views = { terms: termsView, words: wordsView, signs: signsView, questions: questionsView, cheats: cheatsView, inbox: inboxView };
   m.innerHTML = `<div class="page">${contextHeader()}${tabsBar()}<section class="view view-${S.view}" id="view">${views[S.view]()}</section></div>`;
+  titleObserver?.disconnect();
+  const topic = $('.ctx-topic', m);
+  if (topic) {
+    syncTopicTitle();
+    titleObserver?.observe(topic);
+  }
   const tabs = $('.tabs', m), activeTab = tabs && $('.tab.on', tabs);
   if (tabs && activeTab && tabs.scrollWidth > tabs.clientWidth) {
     tabs.scrollLeft = Math.max(0, activeTab.offsetLeft - (tabs.clientWidth - activeTab.offsetWidth) / 2);
@@ -2398,7 +2408,12 @@ function onClick(e) {
     case 'go-sub': go({ areaId: d.area, subId: d.sub, view: d.view || (S.view === 'inbox' || S.view === 'cheats' || S.view === 'signs' ? 'terms' : S.view) }); break;
     case 'toggle-area': if (S.expanded.has(d.area)) S.expanded.delete(d.area); else S.expanded.add(d.area); LS.set('expanded', [...S.expanded]); renderSidebar(); break;
     case 'set-view': go({ view: d.view }, { keepScroll: true }); break;
-    case 'toggle-desc': el.classList.toggle('open'); break;
+    case 'toggle-title': {
+      const open = el.getAttribute('aria-expanded') !== 'true';
+      S.openTitle = open ? scopeKey() : null;
+      el.setAttribute('aria-expanded', String(open));
+      break;
+    }
     /* terms */
     case 't-filter': S.tv.filter = d.f; $$('[data-action="t-filter"]').forEach(b => b.classList.toggle('on', b.dataset.f === d.f)); fillTerms(); break;
     case 't-clear': S.tv.filter = 'all'; S.tv.search = ''; renderMain(); break;
