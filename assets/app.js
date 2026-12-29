@@ -416,7 +416,7 @@ function rebuildCustom() {
     areas_found: w.areaId ? [String(w.areaId)] : [], sub_all: w.subId ? [String(w.subId)] : [], sub: [],
     global: typeof w.global === 'boolean' ? w.global : (!w.areaId && !w.subId),
   }));
-  S.words.forEach(w => { w.key = w.cyr; });
+  S.words.forEach(w => { w.key = w.legacy_key || w.cyr; });
   S.allWords = S.customWords.concat(S.words);
   S.allWords.forEach((w, i) => { w._i = i; });
   S.allTerms = S.customTerms.concat(S.terms);
@@ -678,7 +678,8 @@ function variantsOf(cyr) {
 function buildMatchers() {
   S.matchers = [];
   S.allTerms.forEach(t => S.matchers.push({ kind: 'term', item: t, variants: variantsOf(t.cyr) }));
-  S.allWords.forEach(w => S.matchers.push({ kind: 'word', item: w, variants: variantsOf(w.cyr) }));
+  S.allWords.forEach(w => S.matchers.push({ kind: 'word', item: w, variants: w.forms
+    ? w.forms.map(s => [{ s, exact: true }]) : variantsOf(w.cyr) }));
   S.helpGen = (S.helpGen || 0) + 1;
 }
 const tokMatch = (tok, v) => (v.exact ? tok === v.s : tok.startsWith(v.s) && tok.length <= v.len + 3);
@@ -697,11 +698,15 @@ function helperFor(q) {
   const terms = [], words = [];
   for (const m of S.matchers) {
     if (!m.variants.some(hit)) continue;
-    (m.kind === 'term' ? terms : words).push(m.item);
+    if (m.kind === 'term') terms.push(m.item);
+    else {
+      const form = m.item.forms && toks.find(tok => m.item.forms.includes(tok));
+      words.push(form && !m.item.cyr.split(/[^\p{L}]+/u).includes(form) ? { ...m.item, matchedForm: form } : m.item);
+    }
   }
   words.sort((a, b) => (a.cat === 'traps' ? 0 : 1) - (b.cat === 'traps' ? 0 : 1) || (a.freq_all || 0) - (b.freq_all || 0));
   q._helpGen = S.helpGen;
-  q._help = { terms: terms.slice(0, 8), words: words.slice(0, 14) };
+  q._help = { terms: terms.slice(0, 8), words };
   return q._help;
 }
 
@@ -1086,6 +1091,12 @@ function termCard(t) {
 }
 
 /* ───────────────────────── view: words ───────────────────────── */
+function wordSearchText(w) {
+  return norm([w.cyr, w.lat, w.ru, ...(w.forms || [])].join(' '));
+}
+function exactWordMatch(w, query) {
+  return w.forms?.some(form => norm(form) === query) || norm(w.cyr) === query;
+}
 function wordsView() {
   const list = scopeWords();
   const cnt = c => list.filter(w => w.cat === c).length;
@@ -1103,12 +1114,13 @@ function wordsView() {
 }
 function fillWords() {
   const body = $('#w-body'); if (!body) return;
-  const s = norm(S.wv.search);
+  const s = norm(S.wv.search.trim());
   const all = scopeWords();
-  let list = all.filter(w => (S.wv.cat === 'all' || w.cat === S.wv.cat) && (!s || norm([w.cyr, w.lat, w.ru, w.etym, w.ex].join(' ')).includes(s)));
+  let list = all.filter(w => (S.wv.cat === 'all' || w.cat === S.wv.cat) && (!s || wordSearchText(w).includes(s) || norm([w.etym, w.ex].join(' ')).includes(s)));
   list = list.slice().sort(S.wv.sort === 'abc'
     ? (a, b) => String(a.cyr).localeCompare(String(b.cyr), 'sr')
     : (a, b) => (b.custom ? 1 : 0) - (a.custom ? 1 : 0) || (b.freq_all || 0) - (a.freq_all || 0));
+  if (s) list.sort((a, b) => exactWordMatch(b, s) - exactWordMatch(a, s));
   if (!list.length) {
     body.innerHTML = all.length
       ? emptyState('Ничего не найдено', 'Измените запрос или выберите другую категорию.', `<button class="btn" data-action="w-clear">Сбросить фильтры</button>`)
@@ -1120,7 +1132,7 @@ function fillWords() {
   const max = Math.log(1 + Math.max(1, ...S.words.map(w => w.freq_all || 0)));
   body.innerHTML = `${cat ? `<p class="cat-lead"><b>${esc(cat.title)}.</b> ${esc(cat.description)}</p>` : ''}
     <ul class="words card">${list.map(w => wordRow(w, max)).join('')}</ul>
-    <p class="foot-note">Число «×N» показывает, сколько раз слово встречается в текстах всех ${nf(S.totalQ)} вопросов.</p>`;
+    <p class="foot-note">Число «×N» учитывает формы слова в текстах ${nf(S.totalQ)} вопросов и вариантах ответов.</p>`;
 }
 function wordRow(w, max) {
   const f = w.freq_all || 0;
@@ -1552,7 +1564,7 @@ function helperHtml(q) {
   if (!h.terms.length && !h.words.length) return `<section class="helper"><p class="helper-empty">В этом вопросе нет слов из словаря. Нажмите «Уточнить у агента», чтобы разобрать его целиком.</p></section>`;
   const terms = h.terms.map(t => `<details class="h-item"><summary><span class="h-sr sr" lang="${L()}">${esc(srStressed(t))}</span><span class="h-alt sr alt" lang="${Lalt()}">${esc(srAltStressed(t))}</span><span class="h-ru">${esc(t.ru || '')}</span>${t.trap ? '<span class="tag trap">ловушка</span>' : ''}</summary>
       <div class="h-more">${t.meaning ? `<p>${esc(t.meaning)}</p>` : ''}${t.trap ? `<p class="h-trap"><b>Ловушка:</b> ${esc(t.trap)}</p>` : ''}<button class="link" data-action="open-term" data-id="${esc(t.id)}">Открыть карточку термина</button></div></details>`).join('');
-  const words = h.words.map(w => `<details class="h-item"><summary><span class="h-sr sr" lang="${L()}">${esc(srStressed(w))}</span><span class="h-alt sr alt" lang="${Lalt()}">${esc(srAltStressed(w))}</span><span class="h-ru">${esc(w.ru || '')}</span>${w.cat === 'traps' ? '<span class="tag trap">ловушка</span>' : ''}</summary>
+  const words = h.words.map(w => `<details class="h-item"><summary><span class="h-sr sr" lang="${L()}">${w.matchedForm ? esc(sr(w.matchedForm)) + ' → ' : ''}${esc(srStressed(w))}</span><span class="h-alt sr alt" lang="${Lalt()}">${esc(srAltStressed(w))}</span><span class="h-ru">${esc(w.ru || '')}</span>${w.cat === 'traps' ? '<span class="tag trap">ловушка</span>' : ''}</summary>
       <div class="h-more">${w.etym ? `<p>${esc(w.etym)}</p>` : ''}${w.ex ? `<p class="sr" lang="${L()}">${esc(srMix(w.ex))}</p>` : ''}</div></details>`).join('');
   return `<section class="helper">
     ${terms ? `<div class="helper-col"><div class="helper-h">Термины · ${h.terms.length}</div>${terms}</div>` : ''}
@@ -2535,7 +2547,8 @@ function runSearch() {
   const terms = S.allTerms.filter(t => norm([t.cyr, t.lat, t.ru].join(' ')).includes(s));
   const terms2 = terms.length < 5 ? terms.concat(S.allTerms.filter(t => !terms.includes(t) && norm(t.meaning).includes(s))) : terms;
   if (terms2.length) groups.push({ title: 'Термины', total: terms2.length, items: terms2.slice(0, 5).map(t => ({ a: 'open-term', d: { id: t.id }, main: sr(t.cyr, t.lat), side: t.ru })) });
-  const words = S.allWords.filter(w => norm([w.cyr, w.lat, w.ru].join(' ')).includes(s));
+  const words = S.allWords.filter(w => wordSearchText(w).includes(s))
+    .sort((a, b) => exactWordMatch(b, s) - exactWordMatch(a, s));
   if (words.length) groups.push({ title: 'Словарь', total: words.length, items: words.slice(0, 5).map(w => ({ a: 'open-word', d: { id: w.key }, main: sr(w.cyr, w.lat), side: w.ru })) });
   const signs = S.signs.filter(sg => norm([sg.title_ru, sg.ru, sg.cyr, sg.lat, String(sg.qId)].join(' ')).includes(s));
   if (signs.length) groups.push({ title: 'Дорожные знаки', total: signs.length, items: signs.slice(0, 5).map(sg => ({ a: 'open-sign', d: { id: sg.id }, main: sg.title_ru, side: `qId ${sg.qId}`, ru: true, mono: true })) });

@@ -66,7 +66,7 @@ for t in g["terms"]:
 with open(os.path.join(DATA, "glossary_all.json"), "w", encoding="utf-8") as f:
     json.dump(g, f, ensure_ascii=False, indent=2)
 
-# 2. Recompute EXACT token-sequence frequencies for all 146 vocabulary words (M9)
+# 2. Count curated forms exactly. Use stem matching for older entries without a form list.
 WORD_RE = re.compile(r"[а-яђјљњћџ]+")
 
 q_docs = []
@@ -111,7 +111,9 @@ def extract_variants(cyr_entry):
     # Special handling: if entry has "(се)" etc., already stripped cleanly
     return [p for p in variants if WORD_RE.findall(p.lower())]
 
+v["meta"]["totalWords"] = len(v["words"])
 for w in v["words"]:
+    forms = set(w.get("forms", []))
     variants = extract_variants(w["cyr"])
     pats = [compile_phrase_pattern(p) for p in variants]
     pats = [p for p in pats if p is not None]
@@ -119,7 +121,7 @@ for w in v["words"]:
     areas_found = set()
     subs_found = set()
     for aid, sid, qid, tokens, joined in q_docs:
-        hits = sum(len(pat.findall(joined)) for pat in pats)
+        hits = sum(tok in forms for tok in tokens) if forms else sum(len(pat.findall(joined)) for pat in pats)
         if hits:
             total += hits
             areas_found.add(aid)
@@ -179,7 +181,7 @@ with open(os.path.join(ROOT, "glossary_all.md"), "w", encoding="utf-8") as f:
 vlines = [
     "# Полный словарь сербской лексики экзамена ПДД (все 14 областей, с ударениями)",
     "",
-    f"> Всего **{len(v['words'])} ключевых слов и конструкций-ловушек** с ударением на нужный слог (белградский стандарт) и точной частотой по всем 1 702 вопросам.",
+    f"> Всего **{len(v['words'])}**. Частота учитывает формы слов в вопросах и вариантах ответов по всем 1 702 билетам.",
     "",
 ]
 for cat in v["categories"]:
