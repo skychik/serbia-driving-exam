@@ -136,7 +136,7 @@ const QV = {
   mode: LS.get('qmode', 'focus'), page: 0, idx: 0, draft: new Map(),
   helper: new Set(), helperSticky: LS.get('helperSticky', false), wantQid: null, token: 0,
 };
-const D = { open: false, ctx: null, tab: 'ask', presets: new Set(), text: '', note: '', busy: false };
+const D = { open: false, ctx: null, tab: 'ask', presets: new Set(), text: '', note: '', busy: false, request: null, reply: null };
 const PRESETS = [
   { id: 'words', label: 'Разобрать каждое слово и грамматику' },
   { id: 'why', label: 'Почему верный именно этот ответ, а другие — нет?' },
@@ -195,7 +195,7 @@ function ensureRu() {
           const editing = input && document.activeElement === input;
           softRender();
           if (editing) $('#q-search')?.focus({ preventScroll: true });
-          if (D.open) renderDrawer();
+          if (D.open && D.tab !== 'setup') renderDrawer();
         } else if (QV.search && S.view === 'questions') {
           updateQChips();
           fillQ();
@@ -942,7 +942,7 @@ function scopeStatsHtml() {
 }
 function updateScopeStats() { const el = $('#scope-stats'); if (el) el.innerHTML = scopeStatsHtml(); }
 function contextHeader() {
-  if (S.view === 'inbox') return `<header class="ctx"><div class="eyebrow">Очередь уточнений</div><h1 class="ctx-title ru">Вопросы агенту</h1><p class="ctx-lead">Все ваши запросы на разбор. Ответы агента появляются здесь и прямо в карточке термина, слова, знака или вопроса.</p></header>`;
+  if (S.view === 'inbox') return `<header class="ctx"><div class="eyebrow">Очередь уточнений</div><h1 class="ctx-title ru">Вопросы агенту</h1><p class="ctx-lead">Подключите своего агента для ответа прямо в карточке. Здесь хранятся только вопросы, которые вы добавили в очередь.</p></header>`;
   if (S.view === 'cheats') return `<header class="ctx"><div class="eyebrow">Все области</div><h1 class="ctx-title ru">Шпаргалки</h1><p class="ctx-lead">Главные ловушки экзамена в сравнительных таблицах. Каждая строка сверена с ЗОБС и билетами eUprava.</p></header>`;
   if (S.view === 'signs') return `<header class="ctx"><div class="eyebrow">Область 8 · Саобраћајна сигнализација</div><h1 class="ctx-title ru">Дорожные знаки Сербии</h1><p class="ctx-lead">Официальные иллюстрации МВД Сербии (eUprava) по всем 7 группам сигнализации: перевод, точная формулировка билета, ловушки и режим самопроверки.</p></header>`;
   const a = curArea(), s = curSub();
@@ -1794,11 +1794,12 @@ function inboxView() {
     : `Автономный режим: очередь хранится в этом браузере. Скопируйте ожидающие вопросы в чат или отправьте в GitHub Issue. Локально можно запустить <code>python3 scripts/study_server.py</code>.`;
   const body = list.length ? `<div class="inbox-list">${list.map(inboxCard).join('')}</div>`
     : emptyState(all ? 'В этом разделе пусто' : 'Вопросов агенту пока нет',
-      all ? 'Выберите другой фильтр.' : 'Нажмите «Уточнить у агента» в любой карточке термина, слова, знака или вопроса. Запрос попадёт сюда.',
+      all ? 'Выберите другой фильтр.' : 'Нажмите «Уточнить у агента» в любой карточке термина, слова, знака или вопроса. В очередь вопрос попадёт только по кнопке «В очередь».',
       `<button class="btn agent" data-action="ask" data-type="general" data-id="">${ic('chat')}<span>Задать общий вопрос</span></button>`);
   return `<div class="toolbar">
       <div class="chips">${chip('pending', 'Ожидают ответа', p)}${chip('answered', 'С ответом', a)}${chip('all', 'Все', all)}</div>
       <span class="spacer"></span>
+      <button class="btn agent" data-action="agent-setup">${ic('chat')}<span>Настройки агента</span></button>
       <button class="btn primary" data-action="i-copy-all"${p ? '' : ' disabled'}>${ic('copy')}<span>Копировать все ожидающие для чата</span></button>
       ${server ? '' : `<button class="btn" data-action="i-gh-all"${p ? '' : ' disabled'}>${ic('ext')}<span>В GitHub Issue</span></button>`}
       <button class="btn agent" data-action="ask" data-type="general" data-id="">${ic('plus')}<span>Общий вопрос</span></button>
@@ -1974,9 +1975,135 @@ function syncInert() {
   }
   document.body.style.overflow = overlay ? 'hidden' : '';
 }
+/* Personal agent. Only an explicit send can call the destination. */
+const agentStorage = 'sde.personalAgent';
+function agentConfig(data) {
+  if (!data || !['webhook', 'chat'].includes(data.format)) return null;
+  let url;
+  try { url = new URL(data.url); } catch { return null; }
+  if (url.protocol !== 'https:' || url.username || url.password || /[?#]/.test(url.href) || url.href.length > 512) return null;
+  const model = data.format === 'chat' ? String(data.model || '').trim() : '';
+  if (data.format === 'chat' && !model) return null;
+  const token = String(data.token || '').trim();
+  if (token && !/^[A-Za-z0-9._~+\/-]+=*$/.test(token)) return null;
+  return { url: url.href, format: data.format, model, token, remember: data.remember === true };
+}
+let agent = null;
+try {
+  const saved = agentConfig(JSON.parse(sessionStorage.getItem(agentStorage)));
+  if (saved?.remember) agent = saved;
+} catch { /* Private browsing can disable storage. */ }
+
+function agentSettings() {
+  const chat = agent?.format === 'chat';
+  return `<form id="agent-setup" class="agent-setup" autocomplete="off">
+    <p>Подключите свой сервер. Он получит вопрос и содержимое карточки, а ответ появится здесь.</p>
+    <label>Формат<select id="agent-format">
+      <option value="webhook">Webhook · JSON</option>
+      <option value="chat"${chat ? ' selected' : ''}>OpenAI-совместимый · Chat Completions</option>
+    </select></label>
+    <label>Полный URL сервера<input id="agent-url" type="url" inputmode="url" required autocapitalize="none" spellcheck="false" placeholder="https://agent.example.org/ask" value="${esc(agent?.url || '')}"></label>
+    <label id="agent-model-row"${chat ? '' : ' hidden'}>Модель<input id="agent-model" type="text" autocapitalize="none" spellcheck="false" value="${esc(agent?.model || '')}"${chat ? ' required' : ''}></label>
+    <label>Токен доступа к серверу<input id="agent-token" type="password" autocomplete="off" placeholder="${agent?.token ? 'Введите токен заново' : 'Bearer-токен без префикса'}" spellcheck="false"></label>
+    <p class="d-hint">Используйте только доверенный HTTPS-сервер и отзывной токен с ограниченными правами. Ключ провайдера оставьте на сервере. Без токена подключайтесь только в закрытой сети.</p>
+    <label class="agent-remember"><input id="agent-remember" type="checkbox"${agent?.remember ? ' checked' : ''}>Запомнить настройки и токен в этой вкладке</label>
+    <p class="d-hint">Без галочки данные исчезнут при перезагрузке. С галочкой они сохранятся до закрытия вкладки и будут доступны другим страницам ${esc(location.origin)} в этой вкладке.</p>
+    <a class="link" href="https://github.com/${GH_REPO}#personal-agent" target="_blank" rel="noopener noreferrer">Как настроить сервер</a>
+    <p id="agent-error" role="alert" hidden></p>
+    ${agent ? '<button type="button" class="btn danger" data-action="agent-disconnect">Отключить и удалить настройки</button>' : ''}
+  </form>`;
+}
+function setAgent(next) {
+  try {
+    sessionStorage.removeItem(agentStorage);
+    if (next?.remember) sessionStorage.setItem(agentStorage, JSON.stringify(next));
+  } catch {
+    toast('Хранилище недоступно. Проверьте данные вкладки в браузере.', { kind: 'bad' });
+    if (next) next.remember = false;
+  }
+  agent = next;
+  D.tab = 'ask';
+  D.reply = null;
+  renderDrawer();
+}
+function saveAgent() {
+  const config = agentConfig({
+    url: $('#agent-url').value, format: $('#agent-format').value, model: $('#agent-model').value,
+    token: $('#agent-token').value, remember: $('#agent-remember').checked,
+  });
+  if (!config) {
+    const err = $('#agent-error');
+    err.hidden = false;
+    err.textContent = 'Проверьте HTTPS-адрес без логина, параметров и #, название модели и формат токена.';
+    err.scrollIntoView({ block: 'nearest' });
+    return;
+  }
+  setAgent(config);
+}
+function stopAgent() {
+  D.request?.abort();
+  D.request = null;
+  D.reply = null;
+}
+function agentResult() {
+  if (D.request) return `<div class="callout agent" role="status">Ждём ответ агента…</div>`;
+  if (!D.reply) return '';
+  if (D.reply.error) return `<div class="callout trap" role="alert">${esc(D.reply.error)}</div>`;
+  return `<div class="callout agent direct-answer" aria-live="polite">
+    <div class="callout-h">${ic('chat')}Ответ агента<button class="link" data-action="agent-copy">Копировать</button></div>
+    <div class="md">${md(D.reply.answer)}</div>
+    <p class="d-hint">Ответ исчезнет при закрытии. Для экзамена сверяйтесь с ключом eUprava.</p>
+  </div>`;
+}
+async function askDirect() {
+  if (!D.open || D.tab !== 'ask' || D.request || D.busy) return;
+  const config = agentConfig(agent);
+  if (!config) { D.tab = 'setup'; renderDrawer(); return; }
+  if (!drawerQuestions().length) { $('#d-text').focus(); return; }
+  const prompt = drawerPrompt(true);
+  const chat = config.format === 'chat';
+  const body = chat ? { model: config.model, messages: [{ role: 'user', content: prompt }], stream: false } : { prompt };
+  const headers = { 'Content-Type': 'application/json' };
+  if (config.token) headers.Authorization = 'Bearer ' + config.token;
+  const controller = new AbortController();
+  D.request = controller;
+  D.reply = null;
+  renderDrawer();
+  const timer = setTimeout(() => controller.abort(), 120000);
+  try {
+    const res = await fetch(config.url, {
+      method: 'POST', headers, body: JSON.stringify(body), signal: controller.signal,
+      credentials: 'omit', redirect: 'error', referrerPolicy: 'no-referrer', cache: 'no-store',
+    });
+    if (D.request !== controller) return;
+    if (!res.ok) {
+      const reason = [401, 403].includes(res.status) ? 'Проверьте токен и доступ.' :
+        res.status === 429 ? 'Лимит запросов исчерпан. Попробуйте позже.' : 'Проверьте адрес и настройки сервера.';
+      D.reply = { error: `Ошибка HTTP ${res.status}. ${reason}` };
+    } else {
+      const data = await res.json();
+      if (D.request !== controller) return;
+      const answer = chat ? data?.choices?.[0]?.message?.content : data?.answer;
+      D.reply = typeof answer === 'string' && answer.trim()
+        ? { answer: answer.trim() } : { error: 'Нет текста ответа. Проверьте формат подключения.' };
+    }
+  } catch (err) {
+    if (D.request !== controller) return;
+    D.reply = { error: controller.signal.aborted ? 'За две минуты ответ не пришёл. Попробуйте ещё раз.' :
+      err.name === 'SyntaxError' ? 'Сервер вернул неверный JSON.' : 'Нет связи с агентом. Проверьте сеть, адрес сервера и CORS.' };
+  } finally {
+    clearTimeout(timer);
+    if (D.request === controller) {
+      D.request = null;
+      renderDrawer();
+    }
+  }
+}
+
 function openDrawer(ctx, tab, preset) {
+  stopAgent();
   if (!ctx) { toast('Не удалось открыть контекст', { kind: 'bad' }); return; }
-  D.ctx = ctx; D.tab = ctx.bucket ? (tab || 'ask') : 'ask';
+  D.ctx = ctx; D.tab = tab === 'setup' ? 'setup' : ctx.bucket ? (tab || 'ask') : 'ask';
   D.presets = new Set(preset ? [preset] : []);
   D.text = ''; D.note = ctx.bucket ? noteOf(ctx.bucket, ctx.key) : '';
   D.open = true; D.busy = false; D.returnFocus = document.activeElement;
@@ -1990,6 +2117,7 @@ function openDrawer(ctx, tab, preset) {
 }
 function closeDrawer() {
   if (!D.open) return;
+  stopAgent();
   D.open = false;
   syncInert();
   const root = $('#drawer-root');
@@ -2011,7 +2139,7 @@ function ctxCard(c) {
         const cRu = ruOf(ch.Text);
         return `<li class="${shown && ch.isCorrect ? 'ok' : ''}"><span class="sr" lang="${L()}">${esc(sr(ch.Text, ch.Text_lat).trim())}</span>${shown && ch.isCorrect ? ic('check') : ''}${cRu ? `<div class="tr-ru ctx-choice-ru">${esc(cRu)}</div>` : ''}</li>`;
       }).join('')}</ol>
-      ${shown ? '' : '<div class="ctx-extra">Верный ответ скрыт, пока вы не ответили. Агент получит его вместе с вопросом.</div>'}`;
+      ${shown ? '' : '<div class="ctx-extra">Агент получит ключ eUprava и может назвать верный ответ до проверки.</div>'}`;
   } else if (c.type === 'sign') {
     body = `${c.img ? `<div class="ctx-sign-wrap"><img class="ctx-sign-thumb" src="${esc(c.img)}" alt="${esc(c.ru || '')}"></div>` : ''}
       <div class="ctx-sr">${esc(c.ru || '')}</div>
@@ -2033,9 +2161,26 @@ function ctxCard(c) {
 function renderDrawer() {
   const c = D.ctx, root = $('#drawer-root');
   const wasIn = !!$('#drawer.in');
+  if (D.tab === 'setup') {
+    root.innerHTML = `<div class="scrim show" data-action="d-close"></div>
+      <aside class="drawer${wasIn ? ' in' : ''}" id="drawer" role="dialog" aria-modal="true" aria-label="Настройки агента">
+        <header class="drawer-head"><h2>Свой агент</h2><button class="icon-btn" data-action="d-close" aria-label="Закрыть">${ic('x')}</button></header>
+        <div class="drawer-body">${agentSettings()}</div>
+        <footer class="drawer-foot">
+          <button class="btn" data-action="d-tab" data-tab="ask">Назад</button>
+          <button class="btn primary" type="submit" form="agent-setup">Сохранить</button>
+        </footer>
+      </aside>`;
+    return;
+  }
   const history = c.type === 'general' ? [] : itemsFor(c.type, c.id);
   const canSend = D.presets.size || D.text.trim();
   const server = S.mode === 'server';
+  const other = `<details class="agent-other"><summary>Другие действия</summary>
+    <div><button class="btn" data-action="d-copy">${ic('copy')}Копировать промпт</button>
+    <button class="btn" data-action="d-send" id="d-send"${canSend ? '' : ' disabled'}>${ic('clock')}В очередь</button>
+    ${server ? '' : `<button class="btn ghost" data-action="d-gh-issue">${ic('ext')}В GitHub Issue</button>`}</div>
+  </details>`;
   const ask = `
     <div class="d-section">
       <div class="d-label">Быстрые запросы <span>можно выбрать несколько</span></div>
@@ -2046,7 +2191,11 @@ function renderDrawer() {
       <textarea id="d-text" rows="4" placeholder="Например: чем «претицање» отличается от «обилажење» в этой ситуации?">${esc(D.text)}</textarea>
     </div>
     ${history.length ? `<div class="d-section"><div class="d-label">Уже спрашивали · ${history.length}</div><ul class="d-history">${history.map(i => `<li class="${isAnswered(i) ? 'answered' : 'pending'}">${ic(isAnswered(i) ? 'check' : 'clock')}<span>${esc(clip(i.userQuestion, 120))}</span></li>`).join('')}</ul></div>` : ''}
-    <p class="d-hint">${server && S.online ? 'Запрос сохранится в <code>local_state/agent_inbox.json</code>. Агент ответит, когда вы попросите его в чате.' : server ? 'Сервер сейчас не отвечает. Запрос сохранится в браузере и уйдёт в очередь после подключения.' : 'Автономный режим: запрос сохранится в браузере. Скопируйте промпт в чат или откройте GitHub Issue.'}</p>`;
+    ${other}`;
+  const direct = D.request ? '<button class="btn" data-action="agent-stop">Отменить запрос</button>' :
+    `<div class="agent-dest">${agent ? `<span>${esc(agent.url)}</span><button class="link" data-action="agent-setup">Настройки</button>` :
+      'Подключите свой сервер, чтобы получать ответы здесь без очереди.'}</div>
+    <button class="btn primary" data-action="agent-ask"${agent && !canSend ? ' disabled' : ''}>${ic(agent ? 'send' : 'chat')}<span>${!agent ? 'Подключить агента' : D.reply?.error ? 'Повторить запрос' : 'Спросить агента'}</span></button>`;
   const note = `
     <div class="d-section">
       <label class="d-label" for="d-note">Моя заметка или дополнение</label>
@@ -2060,17 +2209,18 @@ function renderDrawer() {
         <button class="icon-btn" data-action="d-close" aria-label="Закрыть">${ic('x')}</button>
       </header>
       <div class="drawer-body">
+        ${D.tab === 'ask' ? agentResult() : ''}
         ${ctxCard(c)}
-        ${c.bucket ? `<div class="seg wide" role="tablist">
+        ${c.bucket && !D.request ? `<div class="seg wide" role="tablist">
           <button class="${D.tab === 'ask' ? 'on' : ''}" data-action="d-tab" data-tab="ask" role="tab" aria-selected="${D.tab === 'ask'}">${ic('chat')}<span>Вопрос агенту</span></button>
           <button class="${D.tab === 'note' ? 'on' : ''}" data-action="d-tab" data-tab="note" role="tab" aria-selected="${D.tab === 'note'}">${ic('pencil')}<span>Моя заметка${noteOf(c.bucket, c.key) ? ' •' : ''}</span></button>
         </div>` : ''}
-        ${D.tab === 'note' ? note : ask}
+        ${D.tab === 'note' ? note : D.request ? '' : ask}
       </div>
       <footer class="drawer-foot">
         ${D.tab === 'note'
           ? `<button class="btn primary" data-action="d-save-note">${ic('check')}<span>Сохранить заметку</span></button>${noteOf(c.bucket, c.key) ? `<button class="btn ghost danger" data-action="d-del-note">${ic('trash')}<span>Удалить</span></button>` : ''}`
-          : `<button class="btn primary" data-action="d-send" id="d-send"${canSend ? '' : ' disabled'}>${ic('send')}<span>${server ? 'Отправить в очередь агенту' : 'Сохранить в очередь'}</span></button><button class="btn" data-action="d-copy" id="d-copy">${ic('copy')}<span>Копировать промпт</span></button>${server ? '' : `<button class="btn ghost" data-action="d-gh-issue" title="Создать GitHub Issue с контекстом этого вопроса">${ic('ext')}<span>В GitHub Issue</span></button>`}`}
+          : direct}
       </footer>
     </aside>`;
 }
@@ -2088,7 +2238,10 @@ function drawerPayload() {
     userQuestion: qs.length > 1 ? qs.map((q, i) => `${i + 1}. ${q}`).join('\n') : (qs[0] || ''),
   };
 }
-function drawerPrompt() {
+function drawerPrompt(direct = false) {
+  const image = path => direct
+    ? (/^images\/q_\d+\.jpg$/.test(path) ? 'https://skychik.github.io/serbia-driving-exam/' + path : 'недоступна')
+    : fullImgUrl(path);
   const c = D.ctx, a = S.areaById[c.areaId], s = S.subById[c.subId], qs = drawerQuestions();
   const lines = ['Уточнение по теории сербского экзамена ПДД (eUprava).', ''];
   lines.push(`Тип: ${TYPE_LABEL[c.type]}${c.idLabel ? ' · ' + c.idLabel : ''}`);
@@ -2097,22 +2250,24 @@ function drawerPrompt() {
   if (c.type === 'question') {
     lines.push('', `Вопрос (ћирилица): ${c.q.Text.trim()}`, `Pitanje (latinica): ${toLat(c.q.Text_lat || c.q.Text).trim()}`, `Баллы: ${c.q.Points}, нужно выбрать ответов: ${c.q.ChoicesReq}`, 'Варианты ответа:');
     c.q.Choices.forEach((ch, i) => lines.push(`  ${ch.isCorrect ? '[✓]' : '[ ]'} ${i + 1}) ${ch.Text.trim()}`));
-    if (c.q.imageUrl) lines.push(`Иллюстрация: ${fullImgUrl(c.q.imageUrl)}`);
+    if (c.q.imageUrl) lines.push(`Иллюстрация: ${image(c.q.imageUrl)}`);
   } else if (c.cyr) {
     lines.push('', `Текст (ћирилица): ${c.cyr}`, `Tekst (latinica): ${toLat(c.lat || c.cyr)}`);
     if (c.stress) lines.push(`Ударение: ${c.stress}`);
     if (c.ru) lines.push(`Перевод: ${c.ru}`);
     if (c.extra) lines.push(`Текущее объяснение: ${clip(c.extra, 600)}`);
-    if (c.img) lines.push(`Иллюстрация: ${fullImgUrl(c.img)}`);
+    if (c.img) lines.push(`Иллюстрация: ${image(c.img)}`);
   }
   lines.push('', 'Что нужно:');
   if (qs.length) qs.forEach((q, i) => lines.push(`  ${i + 1}. ${q}`));
   else lines.push('  1. Объясни подробно и простыми словами.');
   lines.push('', 'Отвечай по-русски. Сербские слова давай кириллицей и латиницей.');
+  if (direct && c.q) lines.push('Отметки [✓] взяты из ключа eUprava. Не меняй их. Если не уверен в объяснении, скажи об этом.');
+  if (direct && (c.img || c.q?.imageUrl)) lines.push('Если не видишь иллюстрацию, скажи об этом и не додумывай детали.');
   return lines.join('\n');
 }
 async function drawerSend() {
-  if (D.busy) return;
+  if (D.busy || D.request || D.tab !== 'ask') return;
   const payload = drawerPayload();
   if (!payload.userQuestion) return;
   D.busy = true;
@@ -2549,7 +2704,23 @@ function onClick(e) {
     case 'note': openDrawer(ctxFor(d.type, d.id), 'note'); break;
     case 'd-close': closeDrawer(); break;
     case 'd-tab': D.tab = d.tab; renderDrawer(); { const ta = $(D.tab === 'note' ? '#d-note' : '#d-text'); if (ta) ta.focus(); } break;
-    case 'd-preset': if (D.presets.has(d.id)) D.presets.delete(d.id); else D.presets.add(d.id); renderDrawer(); { const b = $(`.preset[data-id="${d.id}"]`); if (b) b.focus(); } break;
+    case 'd-preset': {
+      const body = $('.drawer-body'), y = body.scrollTop;
+      if (D.presets.has(d.id)) D.presets.delete(d.id); else D.presets.add(d.id);
+      renderDrawer();
+      $('.drawer-body').scrollTop = y;
+      $(`.preset[data-id="${d.id}"]`).focus({ preventScroll: true });
+      break;
+    }
+    case 'agent-setup':
+      if (D.request || D.busy) break;
+      if (D.open) { D.tab = 'setup'; renderDrawer(); }
+      else openDrawer(ctxFor('general', ''), 'setup');
+      break;
+    case 'agent-disconnect': setAgent(null); break;
+    case 'agent-ask': askDirect(); break;
+    case 'agent-stop': stopAgent(); renderDrawer(); break;
+    case 'agent-copy': copyText(D.reply.answer, 'Ответ скопирован'); break;
     case 'd-send': drawerSend(); break;
     case 'd-copy': copyText(drawerPrompt(), 'Промпт скопирован. Вставьте его в чат с агентом.'); break;
     case 'd-gh-issue': openGithubIssue(`[Уточнение] ${D.ctx ? D.ctx.title : 'ПДД Сербии'}`, drawerPrompt()); break;
@@ -2598,13 +2769,25 @@ const onSearchInput = {
 };
 function onInput(e) {
   const t = e.target;
-  if (t.id === 'd-text') { D.text = t.value; const b = $('#d-send'); if (b) b.disabled = !(D.presets.size || D.text.trim()); return; }
+  if (t.id === 'agent-url') $('#agent-token').value = '';
+  if (t.id === 'd-text') {
+    D.text = t.value;
+    const empty = !(D.presets.size || D.text.trim());
+    $('#d-send').disabled = empty;
+    if (agent) $('[data-action="agent-ask"]').disabled = empty;
+    return;
+  }
   if (t.id === 'd-note') { D.note = t.value; return; }
   if (t.id === 'sb-filter') { S.sbFilter = t.value; fillSidebarAreasSoon(); return; }
   if (onSearchInput[t.id]) onSearchInput[t.id](t.value);
 }
 function onChange(e) {
   const t = e.target;
+  if (t.id === 'agent-format') {
+    $('#agent-model-row').hidden = t.value !== 'chat';
+    $('#agent-model').required = t.value === 'chat';
+    $('#agent-token').value = '';
+  }
   if (t.dataset.action === 'q-choose') qChoose(t);
   if (t.id === 'import-file' && t.files[0]) importJson(t.files[0]);
   if (t.id === 'fallback-files' && t.files.length) bootFromFiles(t.files);
@@ -2612,6 +2795,7 @@ function onChange(e) {
   if (t.id === 'cheat-picker' && t.value) jumpToCheat(t.value);
 }
 function onSubmit(e) {
+  if (e.target.id === 'agent-setup') { e.preventDefault(); saveAgent(); return; }
   if (e.target.id !== 'modal') return;
   e.preventDefault();
   const v = {}; let bad = null;
@@ -2650,7 +2834,7 @@ function onKey(e) {
     }
     return;
   }
-  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && D.open) { e.preventDefault(); if (D.tab === 'note') drawerSaveNote(D.note); else drawerSend(); return; }
+  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && D.open) { e.preventDefault(); if (D.tab === 'note') drawerSaveNote(D.note); else if (D.tab === 'ask') askDirect(); return; }
   if (typing || e.metaKey || e.ctrlKey || e.altKey) return;
   if (D.open || $('#modal') || $('#lightbox-root').firstChild || document.body.classList.contains('sb-open')) return;
   if (e.key === '/') { e.preventDefault(); $('#gsearch-input').focus(); return; }

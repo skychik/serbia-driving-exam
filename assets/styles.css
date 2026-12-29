@@ -607,6 +607,24 @@ a.rule:hover { border-color: var(--accent); color: var(--accent); }
 .drawer-body { flex: 1 1 auto; overflow-y: auto; padding: 18px 20px 24px; }
 .drawer-foot { display: flex; flex-wrap: wrap; gap: 8px; padding: 14px 20px; border-top: 1px solid var(--line); background: var(--surface-2); }
 .drawer-foot .btn.primary { flex: 1 1 auto; }
+.agent-dest { display: flex; align-items: center; justify-content: space-between; gap: 10px; width: 100%; color: var(--muted); font-size: 12.5px; overflow-wrap: anywhere; }
+.agent-dest span { max-height: 4.5em; overflow-y: auto; }
+.agent-dest .link { flex: none; }
+.agent-setup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.agent-setup label { display: grid; gap: 5px; font-weight: 500; }
+.agent-setup input:not([type="checkbox"]), .agent-setup select {
+  min-width: 0; width: 100%; min-height: 44px; padding: 9px 10px; font-size: 16px; color: var(--ink);
+  background: var(--surface); border: 1px solid var(--line-2); border-radius: 9px;
+}
+.agent-setup .agent-remember { display: flex; gap: 8px; align-items: center; }
+.agent-remember input { width: 18px; height: 18px; flex: none; }
+.agent-setup .d-hint { margin-top: -9px; }
+#agent-error { color: var(--bad); }
+.agent-other { margin-top: 14px; }
+.agent-other summary { color: var(--muted); cursor: pointer; padding: 8px 0; }
+.agent-other > div { display: flex; flex-wrap: wrap; gap: 6px; }
+.drawer-body > .callout { margin: 0 0 14px; overflow-wrap: anywhere; }
+.drawer-foot [data-action="agent-ask"], .drawer-foot [data-action="agent-stop"] { width: 100%; min-height: 44px; }
 .ctx-card { padding: 14px 16px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
 .ctx-card-h { display: flex; flex-wrap: wrap; gap: 6px; }
 .ctx-place { margin-top: 9px; font-size: 12.5px; line-height: 1.45; color: var(--muted); font-family: var(--sans); }
