@@ -1994,16 +1994,18 @@ try {
   if (saved?.remember) agent = saved;
 } catch { /* Private browsing can disable storage. */ }
 
+const agentUrlExample = { chat: 'https://example.org/v1/chat/completions', webhook: 'https://example.org/ask' };
 function agentSettings() {
-  const chat = agent?.format === 'chat';
+  const format = agent?.format ?? 'chat';
+  const chat = format === 'chat';
   return `<form id="agent-setup" class="agent-setup" autocomplete="off">
     <p>Подключите свой сервер. Он получит вопрос и содержимое карточки, а ответ появится здесь.</p>
     <label>Формат<select id="agent-format">
-      <option value="webhook">Webhook · JSON</option>
       <option value="chat"${chat ? ' selected' : ''}>OpenAI-совместимый · Chat Completions</option>
+      <option value="webhook"${chat ? '' : ' selected'}>Webhook · JSON</option>
     </select></label>
-    <label>Полный URL сервера<input id="agent-url" type="url" inputmode="url" required autocapitalize="none" spellcheck="false" placeholder="https://agent.example.org/ask" value="${esc(agent?.url || '')}"></label>
-    <label id="agent-model-row"${chat ? '' : ' hidden'}>Модель<input id="agent-model" type="text" autocapitalize="none" spellcheck="false" value="${esc(agent?.model || '')}"${chat ? ' required' : ''}></label>
+    <label>Полный URL запроса<input id="agent-url" type="url" inputmode="url" required autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="${agentUrlExample[format]}" value="${esc(agent?.url || '')}"></label>
+    <label id="agent-model-row"${chat ? '' : ' hidden'}>ID модели<input id="agent-model" type="text" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="Точный ID модели на вашем сервере" value="${esc(agent?.model || '')}"${chat ? ' required' : ''}></label>
     <label>Токен доступа к серверу<input id="agent-token" type="password" autocomplete="off" placeholder="${agent?.token ? 'Введите токен заново' : 'Bearer-токен без префикса'}" spellcheck="false"></label>
     <p class="d-hint">Используйте только доверенный HTTPS-сервер и отзывной токен с ограниченными правами. Ключ провайдера оставьте на сервере. Без токена подключайтесь только в закрытой сети.</p>
     <label class="agent-remember"><input id="agent-remember" type="checkbox"${agent?.remember ? ' checked' : ''}>Запомнить настройки и токен в этой вкладке</label>
@@ -2193,7 +2195,7 @@ function renderDrawer() {
     ${history.length ? `<div class="d-section"><div class="d-label">Уже спрашивали · ${history.length}</div><ul class="d-history">${history.map(i => `<li class="${isAnswered(i) ? 'answered' : 'pending'}">${ic(isAnswered(i) ? 'check' : 'clock')}<span>${esc(clip(i.userQuestion, 120))}</span></li>`).join('')}</ul></div>` : ''}
     ${other}`;
   const direct = D.request ? '<button class="btn" data-action="agent-stop">Отменить запрос</button>' :
-    `<div class="agent-dest">${agent ? `<span>${esc(agent.url)}</span><button class="link" data-action="agent-setup">Настройки</button>` :
+    `<div class="agent-dest">${agent ? `<span>${esc(agent.url)}${agent.model ? ` · <b>${esc(agent.model)}</b>` : ''}</span><button class="link" data-action="agent-setup">Настройки</button>` :
       'Подключите свой сервер, чтобы получать ответы здесь без очереди.'}</div>
     <button class="btn primary" data-action="agent-ask"${agent && !canSend ? ' disabled' : ''}>${ic(agent ? 'send' : 'chat')}<span>${!agent ? 'Подключить агента' : D.reply?.error ? 'Повторить запрос' : 'Спросить агента'}</span></button>`;
   const note = `
@@ -2784,6 +2786,7 @@ function onInput(e) {
 function onChange(e) {
   const t = e.target;
   if (t.id === 'agent-format') {
+    $('#agent-url').placeholder = agentUrlExample[t.value];
     $('#agent-model-row').hidden = t.value !== 'chat';
     $('#agent-model').required = t.value === 'chat';
     $('#agent-token').value = '';
