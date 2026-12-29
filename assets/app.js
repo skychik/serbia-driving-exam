@@ -188,7 +188,19 @@ function ensureRu() {
       if (m && typeof m === 'object' && !Array.isArray(m)) {
         S.ruMap = m;
         S.ruGen = (S.ruGen || 0) + 1;
-        if (S.showRu && S.mode !== 'boot') { softRender(); if (D.open) renderDrawer(); }
+        const input = $('#q-search');
+        if (input) QV.search = input.value;
+        if (QV.search) applyQFilter();
+        if (S.showRu && S.mode !== 'boot') {
+          const editing = input && document.activeElement === input;
+          softRender();
+          if (editing) $('#q-search')?.focus({ preventScroll: true });
+          if (D.open) renderDrawer();
+        } else if (QV.search && S.view === 'questions') {
+          updateQChips();
+          fillQ();
+        }
+        if (!$('#gsearch-pop').hidden) runSearch();
       }
       return S.ruMap;
     }).catch(() => { S.ruPromise = null; return null; });
@@ -1298,12 +1310,22 @@ const qPass = {
   img: q => !!q.imageUrl,
   p3: q => q.Points === 3,
 };
+const qNorm = text => norm(ruKey(text).normalize('NFC').replace(/[ёЁ]/g, 'е'));
 const qBlob = q => {
   if (q._n && q._nGen === S.ruGen) return q._n;
-  const ruParts = S.ruMap ? [ruLookup(q.Text), ...q.Choices.map(c => ruLookup(c.Text))] : [];
+  const fields = [q.Text, ...q.Choices.map(c => c.Text)];
+  if (S.ruMap) fields.push(...fields.map(ruLookup));
+  fields.push(q.qId);
   q._nGen = S.ruGen;
-  return (q._n = norm(q.Text + ' ' + q.Choices.map(c => c.Text).join(' ') + ' ' + ruParts.join(' ') + ' ' + q.qId));
+  // Keep phrases within one question, answer, translation or identifier.
+  return (q._n = fields.map(qNorm).join('\n'));
 };
+function searchQuestions(questions, query) {
+  const s = qNorm(query);
+  const id = /^qid\s*(\d+)$/.exec(s);
+  if (id) return questions.filter(q => String(q.qId).includes(id[1]));
+  return s ? questions.filter(q => qBlob(q).includes(s)) : questions;
+}
 function questionsView() {
   if (!scopeQCount()) {
     const a = curArea();
@@ -1352,8 +1374,8 @@ async function loadQV() {
 function applyQFilter(keepQid) {
   if (!QV.all) return;
   const cur = keepQid != null ? keepQid : QV.ids[QV.idx];
-  const f = qPass[QV.filter] || qPass.all, s = norm(QV.search);
-  QV.ids = QV.all.filter(q => f(q) && (!s || qBlob(q).includes(s))).map(q => q.qId);
+  const f = qPass[QV.filter] || qPass.all;
+  QV.ids = searchQuestions(QV.all, QV.search).filter(f).map(q => q.qId);
   let i = QV.ids.indexOf(cur);
   if (i < 0 && keepQid != null && QV.byId.has(keepQid)) {
     QV.filter = 'all'; QV.search = '';
@@ -1366,7 +1388,8 @@ function applyQFilter(keepQid) {
 }
 function updateQChips() {
   const el = $('#q-chips'); if (!el || !QV.all) return;
-  el.innerHTML = QFILTERS.map(([id, label]) => `<button class="chip${QV.filter === id ? ' on' : ''}" data-action="q-filter" data-f="${id}">${label}<i>${nf(QV.all.filter(qPass[id]).length)}</i></button>`).join('');
+  const matches = searchQuestions(QV.all, QV.search);
+  el.innerHTML = QFILTERS.map(([id, label]) => `<button class="chip${QV.filter === id ? ' on' : ''}" data-action="q-filter" data-f="${id}">${label}<i>${nf(matches.filter(qPass[id]).length)}</i></button>`).join('');
 }
 function fillQ() {
   const body = $('#q-body'); if (!body || !QV.all) return;
@@ -2361,8 +2384,7 @@ function runSearch() {
   if (signs.length) groups.push({ title: 'Дорожные знаки', total: signs.length, items: signs.slice(0, 5).map(sg => ({ a: 'open-sign', d: { id: sg.id }, main: sg.title_ru, side: `qId ${sg.qId}`, ru: true, mono: true })) });
   let qNote = '';
   if (S.allQ) {
-    const isId = /^\d{3,6}$/.test(raw);
-    const qs = S.allQ.filter(q => (isId ? (String(q.qId).startsWith(raw) || qBlob(q).includes(s)) : qBlob(q).includes(s)));
+    const qs = searchQuestions(S.allQ, raw);
     if (qs.length) {
       const items = qs.slice(0, 6).map(q => ({ a: 'open-q', d: { qid: q.qId }, main: clip(sr(q.Text, q.Text_lat), 92), side: `qId ${q.qId}`, mono: true }));
       if (qs.length > 6) items.push({ a: 'search-all-q', d: {}, main: `Показать все ${nf(qs.length)} ${plural(qs.length, Q_WORDS)} в билетах`, more: true });
@@ -2564,7 +2586,14 @@ const onSearchInput = {
   't-search': debounce(v => { S.tv.search = v; fillTerms(); }, 120),
   'w-search': debounce(v => { S.wv.search = v; fillWords(); }, 120),
   's-search': debounce(v => { S.sv.search = v; fillSigns(); }, 120),
-  'q-search': debounce(v => { QV.search = v; applyQFilter(); fillQ(); }, 160),
+  'q-search': debounce(() => {
+    const input = $('#q-search');
+    if (!input) return;
+    QV.search = input.value;
+    applyQFilter();
+    updateQChips();
+    fillQ();
+  }, 160),
   'gsearch-input': debounce(() => runSearch(), 120),
 };
 function onInput(e) {
